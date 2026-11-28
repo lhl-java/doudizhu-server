@@ -1,0 +1,12 @@
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/ddz-battle ./cmd/ddz-battle
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata
+COPY --from=builder /out/ddz-battle /usr/local/bin/ddz-battle
+EXPOSE 18082 19200 19201
+ENTRYPOINT ["/usr/local/bin/ddz-battle"]

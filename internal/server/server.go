@@ -1,0 +1,474 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"doudizhu_server/internal/codec"
+	"doudizhu_server/internal/platform"
+	"doudizhu_server/internal/table"
+	"doudizhu_server/pb"
+
+	"google.golang.org/protobuf/proto"
+)
+
+type Config struct {
+	HTTPAddr      string
+	TCPAddr       string
+	WSAddr        string
+	PublicTCPHost string
+	PublicWSURL   string
+}
+
+type Server struct {
+	cfg     Config
+	bridge  platform.Bridge
+	manager *table.Manager
+
+	httpLn net.Listener
+	tcpLn  net.Listener
+	wsLn   net.Listener
+
+	httpSrv *http.Server
+	wsSrv   *http.Server
+	wg      sync.WaitGroup
+}
+
+func New(cfg Config, bridge platform.Bridge) *Server {
+	if cfg.HTTPAddr == "" {
+		cfg.HTTPAddr = ":18082"
+	}
+	if cfg.TCPAddr == "" {
+		cfg.TCPAddr = ":19200"
+	}
+	if cfg.WSAddr == "" {
+		cfg.WSAddr = ":19201"
+	}
+	return &Server{
+		cfg:     cfg,
+		bridge:  bridge,
+		manager: table.NewManager(bridge),
+	}
+}
+
+func (s *Server) Manager() *table.Manager { return s.manager }
+
+func (s *Server) Start() error {
+	var err error
+	if s.httpLn, err = net.Listen("tcp", s.cfg.HTTPAddr); err != nil {
+		return err
+	}
+	if s.tcpLn, err = net.Listen("tcp", s.cfg.TCPAddr); err != nil {
+		_ = s.httpLn.Close()
+		return err
+	}
+	if s.wsLn, err = net.Listen("tcp", s.cfg.WSAddr); err != nil {
+		_ = s.httpLn.Close()
+		_ = s.tcpLn.Close()
+		return err
+	}
+
+	httpMux := http.NewServeMux()
+	httpMux.HandleFunc("/healthz", s.handleHealth)
+	httpMux.HandleFunc("/api/ddz/tiers", s.withCORS(s.handleTiers))
+	httpMux.HandleFunc("/api/ddz/tables", s.withCORS(s.handleTables))
+	httpMux.HandleFunc("/api/ddz/match/join", s.withCORS(s.handleMatchJoin))
+	httpMux.HandleFunc("/api/ddz/friend/create", s.withCORS(s.handleFriendCreate))
+	httpMux.HandleFunc("/api/ddz/friend/join", s.withCORS(s.handleFriendJoin))
+	s.httpSrv = &http.Server{Handler: httpMux, ReadHeaderTimeout: 10 * time.Second}
+
+	wsMux := http.NewServeMux()
+	wsMux.HandleFunc("/ws", s.handleWebSocket)
+	wsMux.HandleFunc("/healthz", s.handleHealth)
+	s.wsSrv = &http.Server{Handler: wsMux, ReadHeaderTimeout: 10 * time.Second}
+
+	s.wg.Add(3)
+	go func() {
+		defer s.wg.Done()
+		if err := s.httpSrv.Serve(s.httpLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("[ddz-http] serve error: %v", err)
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		if err := s.wsSrv.Serve(s.wsLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("[ddz-ws] serve error: %v", err)
+		}
+	}()
+	go func() {
+		defer s.wg.Done()
+		s.acceptTCP()
+	}()
+
+	log.Printf("[ddz-battle] started HTTP=%s TCP=%s WS=%s/ws",
+		s.httpLn.Addr().String(), s.tcpLn.Addr().String(), s.wsLn.Addr().String())
+	return nil
+}
+
+func (s *Server) HTTPAddr() string { return s.httpLn.Addr().String() }
+func (s *Server) TCPAddr() string  { return s.tcpLn.Addr().String() }
+func (s *Server) WSAddr() string   { return s.wsLn.Addr().String() }
+
+func (s *Server) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if s.httpSrv != nil {
+		_ = s.httpSrv.Shutdown(ctx)
+	}
+	if s.wsSrv != nil {
+		_ = s.wsSrv.Shutdown(ctx)
+	}
+	if s.tcpLn != nil {
+		_ = s.tcpLn.Close()
+	}
+	s.wg.Wait()
+	return nil
+}
+
+func (s *Server) withCORS(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": "ddz-battle",
+		"time_ms": time.Now().UnixMilli(),
+	})
+}
+
+func (s *Server) handleTiers(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tiers": s.manager.ListTiers(),
+	})
+}
+
+func (s *Server) handleTables(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tables": s.manager.ListActiveTables(),
+	})
+}
+
+func (s *Server) endpoints() (string, string) {
+	tcpHost := s.cfg.PublicTCPHost
+	if tcpHost == "" && s.tcpLn != nil {
+		tcpHost = s.tcpLn.Addr().String()
+	}
+	wsURL := s.cfg.PublicWSURL
+	if wsURL == "" && s.wsLn != nil {
+		wsURL = "ws://" + s.wsLn.Addr().String() + "/ws"
+	}
+	return tcpHost, wsURL
+}
+
+func (s *Server) handleMatchJoin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		TierID   uint32 `json:"tier_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	tableID, ticket, err := s.manager.MatchOrCreateClassic(req.PlayerID, req.TierID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"table_id": tableID,
+		"ticket":   ticket,
+		"tcp_addr": tcpAddr,
+		"ws_url":   wsURL,
+	})
+}
+
+func (s *Server) handleFriendCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID  uint64 `json:"player_id"`
+		BaseScore int64  `json:"base_score"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	tableID, code, ticket, err := s.manager.CreateFriendRoom(req.PlayerID, req.BaseScore)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"table_id":  tableID,
+		"room_code": code,
+		"ticket":    ticket,
+		"tcp_addr":  tcpAddr,
+		"ws_url":    wsURL,
+	})
+}
+
+func (s *Server) handleFriendJoin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		RoomCode string `json:"room_code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.RoomCode == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id or room_code"})
+		return
+	}
+	tableID, ticket, err := s.manager.LookupFriendRoom(req.PlayerID, req.RoomCode)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"table_id":  tableID,
+		"room_code": req.RoomCode,
+		"ticket":    ticket,
+		"tcp_addr":  tcpAddr,
+		"ws_url":    wsURL,
+	})
+}
+
+func (s *Server) acceptTCP() {
+	for {
+		conn, err := s.tcpLn.Accept()
+		if err != nil {
+			return
+		}
+		go s.serveTCPConn(conn)
+	}
+}
+
+type tcpSink struct {
+	conn net.Conn
+	mu   sync.Mutex
+}
+
+func (t *tcpSink) Send(msg proto.Message) error {
+	raw, err := codec.EncodeMessage(msg)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, err = t.conn.Write(raw)
+	return err
+}
+
+func (s *Server) serveTCPConn(conn net.Conn) {
+	defer conn.Close()
+	sink := &tcpSink{conn: conn}
+	sess := &connSession{srv: s, sink: sink}
+	defer sess.onClose()
+
+	for {
+		frame, err := codec.ReadStreamFrame(conn)
+		if err != nil {
+			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+				log.Printf("[ddz-tcp] read error: %v", err)
+			}
+			return
+		}
+		sess.dispatch(context.Background(), frame)
+	}
+}
+
+type wsSink struct {
+	ws *codec.WSConn
+}
+
+func (w *wsSink) Send(msg proto.Message) error {
+	raw, err := codec.EncodeMessage(msg)
+	if err != nil {
+		return err
+	}
+	return w.ws.WriteBinaryMessage(raw)
+}
+
+func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
+	wsConn, err := codec.UpgradeWebSocket(w, r)
+	if err != nil {
+		return
+	}
+	defer wsConn.Close()
+	sink := &wsSink{ws: wsConn}
+	sess := &connSession{srv: s, sink: sink}
+	defer sess.onClose()
+
+	for {
+		raw, err := wsConn.ReadBinaryMessage()
+		if err != nil {
+			return
+		}
+		frame, _, err := codec.DecodeFrameBytes(raw)
+		if err != nil {
+			_ = sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+			continue
+		}
+		sess.dispatch(r.Context(), frame)
+	}
+}
+
+type connSession struct {
+	srv      *Server
+	sink     table.ClientSink
+	playerID uint64
+	tbl      *table.Table
+}
+
+func (c *connSession) onClose() {
+	if c.tbl != nil && c.playerID != 0 {
+		c.srv.manager.Disconnect(c.tbl, c.playerID, c.sink)
+	}
+}
+
+func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
+	switch frame.TypeName {
+	case "doudizhu.PingReq":
+		var req pb.PingReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		_ = c.sink.Send(&pb.PongResp{
+			ClientUnixMs: req.GetClientUnixMs(),
+			ServerUnixMs: time.Now().UnixMilli(),
+		})
+
+	case "doudizhu.EnterTableReq":
+		var req pb.EnterTableReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			_ = c.sink.Send(&pb.EnterTableResp{Ok: false, ErrMsg: err.Error()})
+			return
+		}
+		tbl, seatIdx, snap, err := c.srv.manager.EnterTable(ctx, &req, c.sink)
+		if err != nil {
+			_ = c.sink.Send(&pb.EnterTableResp{Ok: false, ErrMsg: err.Error()})
+			return
+		}
+		c.tbl = tbl
+		c.playerID = req.GetPlayerId()
+		_ = c.sink.Send(&pb.EnterTableResp{
+			Ok:        true,
+			TableId:   tbl.ID,
+			SeatIndex: seatIdx,
+			Snapshot:  snap,
+		})
+		tbl.TryStartIfReady()
+
+	case "doudizhu.ReadyReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.ReadyReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		if err := c.tbl.SetReady(c.playerID, req.GetReady()); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.LeaveTableReq":
+		if c.tbl == nil {
+			return
+		}
+		if err := c.srv.manager.LeaveTable(c.tbl, c.playerID); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+			return
+		}
+		c.tbl = nil
+
+	case "doudizhu.ToggleTrusteeshipReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.ToggleTrusteeshipReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		if err := c.tbl.SetTrusteeship(c.playerID, req.GetEnabled()); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.BidReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.BidReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		if err := c.tbl.HandleBid(c.playerID, req.GetScore()); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.DoubleReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.DoubleReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		if err := c.tbl.HandleDouble(c.playerID, req.GetChoice()); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.PlayCardsReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.PlayCardsReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		resp, err := c.tbl.HandlePlay(ctx, c.playerID, &req)
+		if err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 500, Message: err.Error()})
+			return
+		}
+		_ = c.sink.Send(resp)
+
+	default:
+		_ = c.sink.Send(&pb.ErrorNotify{Code: 404, Message: "unknown message type: " + frame.TypeName})
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

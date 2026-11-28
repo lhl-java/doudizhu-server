@@ -1,0 +1,376 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"doudizhu_server/internal/codec"
+	"doudizhu_server/internal/platform"
+	"doudizhu_server/internal/rules"
+	"doudizhu_server/pb"
+
+	"google.golang.org/protobuf/proto"
+)
+
+type testClient interface {
+	Send(msg proto.Message) error
+	ReadFrame(timeout time.Duration) (codec.Frame, error)
+	Close() error
+}
+
+type tcpTestClient struct {
+	conn net.Conn
+}
+
+func dialTCP(t *testing.T, addr string) *tcpTestClient {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial TCP: %v", err)
+	}
+	return &tcpTestClient{conn: conn}
+}
+
+func (c *tcpTestClient) Send(msg proto.Message) error {
+	raw, err := codec.EncodeMessage(msg)
+	if err != nil {
+		return err
+	}
+	_, err = c.conn.Write(raw)
+	return err
+}
+
+func (c *tcpTestClient) ReadFrame(timeout time.Duration) (codec.Frame, error) {
+	_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
+	return codec.ReadStreamFrame(c.conn)
+}
+
+func (c *tcpTestClient) Close() error { return c.conn.Close() }
+
+// Minimal RFC 6455 masked binary WebSocket test client (simulates WebGL / WeChat Mini-Game).
+type wsTestClient struct {
+	conn net.Conn
+	br   *bufio.Reader
+}
+
+func dialWS(t *testing.T, addr string) *wsTestClient {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial WS: %v", err)
+	}
+	req := "GET /ws HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatalf("write WS upgrade: %v", err)
+	}
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		t.Fatalf("unexpected WS status: %q err=%v", statusLine, err)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read WS header: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	return &wsTestClient{conn: conn, br: br}
+}
+
+func (c *wsTestClient) Send(msg proto.Message) error {
+	payload, err := codec.EncodeMessage(msg)
+	if err != nil {
+		return err
+	}
+	mask := [4]byte{0x12, 0x34, 0x56, 0x78}
+	var hdr []byte
+	hdr = append(hdr, 0x82) // FIN + binary
+	n := len(payload)
+	switch {
+	case n < 126:
+		hdr = append(hdr, 0x80|byte(n))
+	case n <= 0xFFFF:
+		hdr = append(hdr, 0x80|126, byte(n>>8), byte(n))
+	default:
+		var ext [8]byte
+		binary.BigEndian.PutUint64(ext[:], uint64(n))
+		hdr = append(hdr, 0x80|127)
+		hdr = append(hdr, ext[:]...)
+	}
+	hdr = append(hdr, mask[:]...)
+	masked := make([]byte, n)
+	for i := range payload {
+		masked[i] = payload[i] ^ mask[i%4]
+	}
+	if _, err := c.conn.Write(hdr); err != nil {
+		return err
+	}
+	_, err = c.conn.Write(masked)
+	return err
+}
+
+func (c *wsTestClient) ReadFrame(timeout time.Duration) (codec.Frame, error) {
+	_ = c.conn.SetReadDeadline(time.Now().Add(timeout))
+	var hdr [2]byte
+	if _, err := io.ReadFull(c.br, hdr[:]); err != nil {
+		return codec.Frame{}, err
+	}
+	length := uint64(hdr[1] & 0x7F)
+	switch length {
+	case 126:
+		var ext [2]byte
+		if _, err := io.ReadFull(c.br, ext[:]); err != nil {
+			return codec.Frame{}, err
+		}
+		length = uint64(binary.BigEndian.Uint16(ext[:]))
+	case 127:
+		var ext [8]byte
+		if _, err := io.ReadFull(c.br, ext[:]); err != nil {
+			return codec.Frame{}, err
+		}
+		length = binary.BigEndian.Uint64(ext[:])
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(c.br, payload); err != nil {
+		return codec.Frame{}, err
+	}
+	frame, _, err := codec.DecodeFrameBytes(payload)
+	return frame, err
+}
+
+func (c *wsTestClient) Close() error { return c.conn.Close() }
+
+func readUntil(t *testing.T, cli testClient, targetType string) codec.Frame {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		f, err := cli.ReadFrame(time.Until(deadline))
+		if err != nil {
+			t.Fatalf("waiting for %s failed: %v", targetType, err)
+		}
+		if f.TypeName == targetType {
+			return f
+		}
+	}
+	t.Fatalf("timed out waiting for %s", targetType)
+	return codec.Frame{}
+}
+
+// TestCrossPlatform3PlayerFullRoundAndReconnect verifies that 3 players mixing
+// native TCP (PC/App) and binary WebSocket (WebGL/WeChat Mini-Game) join the
+// same table with HMAC tickets, deal, bid, double, play, disconnect/reconnect,
+// and complete settlement cleanly.
+func TestCrossPlatform3PlayerFullRoundAndReconnect(t *testing.T) {
+	bridge := platform.NewMemoryBridge(10000, "test-secret-key")
+	srv := New(Config{
+		HTTPAddr: "127.0.0.1:0",
+		TCPAddr:  "127.0.0.1:0",
+		WSAddr:   "127.0.0.1:0",
+	}, bridge)
+	srv.Manager().SetDeterministicSeed(42)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Obtain HMAC match tickets via HTTP API for 3 players
+	type matchResp struct {
+		Ok      bool   `json:"ok"`
+		TableID uint64 `json:"table_id"`
+		Ticket  string `json:"ticket"`
+	}
+	var tableID uint64
+	tickets := make([]string, 3)
+	for i := 0; i < 3; i++ {
+		body, _ := json.Marshal(map[string]any{"player_id": uint64(1001 + i), "tier_id": 1})
+		resp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/match/join", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("match join %d: %v", i, err)
+		}
+		var mr matchResp
+		_ = json.NewDecoder(resp.Body).Decode(&mr)
+		_ = resp.Body.Close()
+		if !mr.Ok || mr.TableID == 0 || mr.Ticket == "" {
+			t.Fatalf("unexpected match resp %d: %+v", i, mr)
+		}
+		if i == 0 {
+			tableID = mr.TableID
+		} else if mr.TableID != tableID {
+			t.Fatalf("expected all 3 players in same table %d, got %d", tableID, mr.TableID)
+		}
+		tickets[i] = mr.Ticket
+	}
+
+	// 2. Connect 2 native TCP clients + 1 WebSocket client (simulating PC + iOS + WeChat Mini-Game)
+	clients := []testClient{
+		dialTCP(t, srv.TCPAddr()),
+		dialWS(t, srv.WSAddr()),
+		dialTCP(t, srv.TCPAddr()),
+	}
+	defer func() {
+		for _, c := range clients {
+			_ = c.Close()
+		}
+	}()
+
+	for i := 0; i < 3; i++ {
+		if err := clients[i].Send(&pb.EnterTableReq{
+			TableId:  tableID,
+			PlayerId: uint64(1001 + i),
+			Nickname: fmt.Sprintf("道友%d", i+1),
+			Ticket:   tickets[i],
+		}); err != nil {
+			t.Fatalf("enter table %d: %v", i, err)
+		}
+		f := readUntil(t, clients[i], "doudizhu.EnterTableResp")
+		var resp pb.EnterTableResp
+		if err := proto.Unmarshal(f.Payload, &resp); err != nil || !resp.GetOk() {
+			t.Fatalf("enter resp %d failed: %+v err=%v", i, &resp, err)
+		}
+	}
+
+	// 3. All 3 players receive private DealCardsNotify (17 cards each)
+	hands := make([][]uint32, 3)
+	var firstBidSeat int32
+	for i := 0; i < 3; i++ {
+		f := readUntil(t, clients[i], "doudizhu.DealCardsNotify")
+		var deal pb.DealCardsNotify
+		if err := proto.Unmarshal(f.Payload, &deal); err != nil {
+			t.Fatalf("unmarshal deal %d: %v", i, err)
+		}
+		if len(deal.GetMyHand()) != 17 {
+			t.Fatalf("seat %d got %d cards, want 17", i, len(deal.GetMyHand()))
+		}
+		hands[i] = append([]uint32(nil), deal.GetMyHand()...)
+		firstBidSeat = deal.GetFirstBidSeat()
+	}
+
+	// 4. First bidder bids 3 -> immediately becomes landlord and gets 3 bottom cards (total 20)
+	if err := clients[firstBidSeat].Send(&pb.BidReq{Score: 3}); err != nil {
+		t.Fatalf("send bid: %v", err)
+	}
+	var landlordSeat int32
+	for i := 0; i < 3; i++ {
+		f := readUntil(t, clients[i], "doudizhu.BidNotify")
+		var bn pb.BidNotify
+		_ = proto.Unmarshal(f.Payload, &bn)
+		if !bn.GetLandlordConfirmed() || len(bn.GetBottomCards()) != 3 {
+			t.Fatalf("expected landlord confirmed with 3 bottom cards: %+v", &bn)
+		}
+		landlordSeat = bn.GetLandlordSeat()
+		if int32(i) == landlordSeat {
+			hands[i] = append(hands[i], bn.GetBottomCards()...)
+			rules.SortCardsDesc(hands[i])
+		}
+	}
+
+	// 5. All 3 submit double choices (seat 1 via WebSocket doubles x2)
+	choices := []pb.DoubleChoice{
+		pb.DoubleChoice_DOUBLE_NONE,
+		pb.DoubleChoice_DOUBLE_X2,
+		pb.DoubleChoice_DOUBLE_NONE,
+	}
+	for i := 0; i < 3; i++ {
+		if err := clients[i].Send(&pb.DoubleReq{Choice: choices[i]}); err != nil {
+			t.Fatalf("double %d: %v", i, err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		for {
+			f := readUntil(t, clients[i], "doudizhu.DoubleNotify")
+			var dn pb.DoubleNotify
+			_ = proto.Unmarshal(f.Payload, &dn)
+			if dn.GetAllDone() {
+				if dn.GetPhase() != pb.TablePhase_PHASE_PLAYING {
+					t.Fatalf("expected PHASE_PLAYING, got %v", dn.GetPhase())
+				}
+				break
+			}
+		}
+	}
+
+	// 6. Test mid-round disconnect & reconnect for seat 1 (WebSocket client)
+	_ = clients[1].Close()
+	time.Sleep(50 * time.Millisecond)
+	reconnectedWS := dialWS(t, srv.WSAddr())
+	clients[1] = reconnectedWS
+	if err := reconnectedWS.Send(&pb.EnterTableReq{
+		TableId:  tableID,
+		PlayerId: 1002,
+		Ticket:   tickets[1],
+	}); err != nil {
+		t.Fatalf("reconnect send: %v", err)
+	}
+	rf := readUntil(t, reconnectedWS, "doudizhu.EnterTableResp")
+	var rresp pb.EnterTableResp
+	_ = proto.Unmarshal(rf.Payload, &rresp)
+	if !rresp.GetOk() || len(rresp.GetSnapshot().GetMyHand()) != len(hands[1]) {
+		t.Fatalf("reconnect failed to restore private hand: ok=%v got=%d want=%d",
+			rresp.GetOk(), len(rresp.GetSnapshot().GetMyHand()), len(hands[1]))
+	}
+
+	// 7. Play full round to completion using rules.FindAutoPlay across all 3 clients
+	turn := landlordSeat
+	lastEval := rules.Evaluation{}
+	lastPlaySeat := int32(-1)
+	var settled *pb.RoundSettleNotify
+
+	for step := 0; step < 200 && settled == nil; step++ {
+		prev := lastEval
+		if lastPlaySeat == turn || lastPlaySeat == -1 {
+			prev = rules.Evaluation{}
+		}
+		cards, pass := rules.FindAutoPlay(hands[turn], prev)
+		if err := clients[turn].Send(&pb.PlayCardsReq{Pass: pass, Cards: cards}); err != nil {
+			t.Fatalf("step %d seat %d play send: %v", step, turn, err)
+		}
+		// Read PlayCardsNotify across all 3 seats
+		var pn pb.PlayCardsNotify
+		for i := 0; i < 3; i++ {
+			f := readUntil(t, clients[i], "doudizhu.PlayCardsNotify")
+			_ = proto.Unmarshal(f.Payload, &pn)
+		}
+		if !pn.GetPass() {
+			hands[turn] = rules.RemoveCards(hands[turn], pn.GetCards())
+			lastEval = rules.Classify(pn.GetCards())
+			lastPlaySeat = turn
+		} else if pn.GetIsNewTrick() {
+			lastEval = rules.Evaluation{}
+			lastPlaySeat = -1
+		}
+		if pn.GetRemainingCount() == 0 {
+			sf := readUntil(t, clients[0], "doudizhu.RoundSettleNotify")
+			var sn pb.RoundSettleNotify
+			_ = proto.Unmarshal(sf.Payload, &sn)
+			settled = &sn
+			break
+		}
+		turn = pn.GetNextTurnSeat()
+	}
+
+	if settled == nil {
+		t.Fatal("round did not reach settlement within 200 turns")
+	}
+	if len(settled.GetResults()) != 3 {
+		t.Fatalf("expected 3 settlement results, got %d", len(settled.GetResults()))
+	}
+	var sumDelta int64
+	for _, r := range settled.GetResults() {
+		sumDelta += r.GetDeltaBeans()
+	}
+	if sumDelta != 0 {
+		t.Fatalf("zero-sum settlement violated: sumDelta=%d results=%+v", sumDelta, settled.GetResults())
+	}
+}

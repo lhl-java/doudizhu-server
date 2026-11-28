@@ -1,0 +1,226 @@
+syntax = "proto3";
+
+package doudizhu;
+
+option go_package = "doudizhu_server/pb;pb";
+option csharp_namespace = "Doudizhu.Proto";
+
+// Card encoding (0..53):
+//   0..51 : rank = id / 4 (0=3, 1=4, ..., 10=K, 11=A, 12=2), suit = id % 4 (0=Spade, 1=Heart, 2=Club, 3=Diamond)
+//   52    : Small Joker (rank 13)
+//   53    : Big Joker   (rank 14)
+
+enum RoomMode {
+  ROOM_MODE_CLASSIC = 0;
+  ROOM_MODE_RANKED = 1;
+  ROOM_MODE_FRIEND = 2;
+}
+
+enum TablePhase {
+  PHASE_WAITING = 0;
+  PHASE_BIDDING = 1;
+  PHASE_DOUBLING = 2;
+  PHASE_PLAYING = 3;
+  PHASE_SETTLED = 4;
+}
+
+enum DoubleChoice {
+  DOUBLE_NONE = 0;
+  DOUBLE_X2 = 1;
+  DOUBLE_SUPER_X4 = 2;
+}
+
+enum HandType {
+  HAND_INVALID = 0;
+  HAND_PASS = 1;
+  HAND_SINGLE = 2;
+  HAND_PAIR = 3;
+  HAND_TRIPLE = 4;
+  HAND_TRIPLE_SINGLE = 5;
+  HAND_TRIPLE_PAIR = 6;
+  HAND_STRAIGHT = 7;
+  HAND_DOUBLE_STRAIGHT = 8;
+  HAND_AIRPLANE = 9;
+  HAND_AIRPLANE_SINGLES = 10;
+  HAND_AIRPLANE_PAIRS = 11;
+  HAND_FOUR_TWO_SINGLES = 12;
+  HAND_FOUR_TWO_PAIRS = 13;
+  HAND_BOMB = 14;
+  HAND_ROCKET = 15;
+}
+
+message SeatInfo {
+  int32 seat_index = 1;
+  uint64 player_id = 2;
+  string nickname = 3;
+  string character_id = 4; // daotong / taohua / hulu
+  string costume_id = 5;
+  int64 beans = 6;
+  bool ready = 7;
+  bool online = 8;
+  bool trusteeship = 9;
+  bool is_landlord = 10;
+  int32 hand_count = 11;
+  int32 bid_score = 12; // -1 = not acted yet, 0 = pass, 1..3 = bid score
+  DoubleChoice double_choice = 13;
+  bool double_acted = 14;
+  repeated uint32 last_action_cards = 15;
+  bool last_action_pass = 16;
+}
+
+message EnterTableReq {
+  uint64 table_id = 1;
+  string room_code = 2;
+  uint64 player_id = 3;
+  string nickname = 4;
+  string character_id = 5;
+  string costume_id = 6;
+  string ticket = 7;
+  uint32 tier_id = 8;
+}
+
+message EnterTableResp {
+  bool ok = 1;
+  string err_msg = 2;
+  uint64 table_id = 3;
+  int32 seat_index = 4;
+  TableSnapshotNotify snapshot = 5;
+}
+
+message ReadyReq {
+  bool ready = 1;
+}
+
+message LeaveTableReq {}
+
+message ToggleTrusteeshipReq {
+  bool enabled = 1;
+}
+
+message BidReq {
+  // 0 = pass (不叫), 1/2/3 = score bid (1分/2分/3分)
+  int32 score = 1;
+}
+
+message DoubleReq {
+  DoubleChoice choice = 1;
+}
+
+message PlayCardsReq {
+  bool pass = 1;
+  repeated uint32 cards = 2;
+}
+
+message PlayCardsResp {
+  bool ok = 1;
+  string err_msg = 2;
+  HandType hand_type = 3;
+}
+
+message TableSnapshotNotify {
+  uint64 table_id = 1;
+  string room_code = 2;
+  RoomMode mode = 3;
+  uint32 tier_id = 4;
+  uint32 round_no = 5;
+  TablePhase phase = 6;
+  int64 base_score = 7;
+  int32 multiplier = 8;
+  int32 landlord_seat = 9;      // -1 before landlord is confirmed
+  int32 current_turn_seat = 10; // -1 when waiting/doubling/settled
+  int32 last_play_seat = 11;    // -1 when trick is open
+  HandType last_play_type = 12;
+  repeated uint32 last_play_cards = 13;
+  repeated uint32 bottom_cards = 14; // revealed only after landlord is confirmed
+  int32 my_seat = 15;
+  repeated uint32 my_hand = 16;      // private to receiver seat
+  repeated SeatInfo seats = 17;
+  int64 turn_deadline_unix_ms = 18;
+  int64 server_unix_ms = 19;
+}
+
+message DealCardsNotify {
+  uint64 table_id = 1;
+  uint32 round_no = 2;
+  int32 my_seat = 3;
+  repeated uint32 my_hand = 4;
+  int32 first_bid_seat = 5;
+  int64 base_score = 6;
+  int64 turn_deadline_unix_ms = 7;
+}
+
+message BidNotify {
+  uint64 table_id = 1;
+  int32 seat_index = 2;
+  int32 score = 3;
+  int32 highest_bid = 4;
+  bool landlord_confirmed = 5;
+  int32 landlord_seat = 6;
+  repeated uint32 bottom_cards = 7;
+  int32 multiplier = 8;
+  int32 next_turn_seat = 9;
+  TablePhase phase = 10;
+  int64 turn_deadline_unix_ms = 11;
+}
+
+message DoubleNotify {
+  uint64 table_id = 1;
+  int32 seat_index = 2;
+  DoubleChoice choice = 3;
+  int32 multiplier = 4;
+  bool all_done = 5;
+  int32 next_turn_seat = 6;
+  TablePhase phase = 7;
+  int64 turn_deadline_unix_ms = 8;
+}
+
+message PlayCardsNotify {
+  uint64 table_id = 1;
+  int32 seat_index = 2;
+  bool pass = 3;
+  repeated uint32 cards = 4;
+  HandType hand_type = 5;
+  int32 remaining_count = 6;
+  int32 multiplier = 7;
+  int32 next_turn_seat = 8;
+  bool is_new_trick = 9;
+  int64 turn_deadline_unix_ms = 10;
+}
+
+message SeatSettleResult {
+  int32 seat_index = 1;
+  uint64 player_id = 2;
+  string nickname = 3;
+  bool is_landlord = 4;
+  bool is_winner = 5;
+  int64 delta_beans = 6;
+  int64 final_beans = 7;
+  repeated uint32 remaining_cards = 8;
+}
+
+message RoundSettleNotify {
+  uint64 table_id = 1;
+  uint32 round_no = 2;
+  bool landlord_won = 3;
+  bool spring = 4;
+  bool anti_spring = 5;
+  int32 bomb_count = 6;
+  int32 rocket_count = 7;
+  int64 base_score = 8;
+  int32 final_multiplier = 9;
+  repeated SeatSettleResult results = 10;
+}
+
+message PingReq {
+  int64 client_unix_ms = 1;
+}
+
+message PongResp {
+  int64 client_unix_ms = 1;
+  int64 server_unix_ms = 2;
+}
+
+message ErrorNotify {
+  int32 code = 1;
+  string message = 2;
+}
