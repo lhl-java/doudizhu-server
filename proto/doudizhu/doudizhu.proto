@@ -15,6 +15,7 @@ enum RoomMode {
   ROOM_MODE_RANKED = 1;
   ROOM_MODE_FRIEND = 2;
   ROOM_MODE_PUZZLE = 3;
+  ROOM_MODE_NO_SHUFFLE = 4;
 }
 
 enum TablePhase {
@@ -68,8 +69,10 @@ message SeatInfo {
   repeated uint32 last_action_cards = 15;
   bool last_action_pass = 16;
   bool is_bot = 17;
-  bool open_hand = 18;               // true when player activated 明牌
+  bool open_hand = 18;                  // true when player activated 明牌
   repeated uint32 open_hand_cards = 19; // populated only when open_hand == true
+  string rank_title = 20;               // 道境段位（炼气境..大乘仙尊）
+  int32 win_streak = 21;                // 当前连胜数
 }
 
 message EnterTableReq {
@@ -246,6 +249,10 @@ message SeatSettleResult {
   int64 delta_beans = 6;
   int64 final_beans = 7;
   repeated uint32 remaining_cards = 8;
+  bool rank_up = 9;
+  string new_rank_title = 10;
+  int32 rank_points = 11;
+  int32 win_streak = 12;
 }
 
 message RoundSettleNotify {

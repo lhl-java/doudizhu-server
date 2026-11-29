@@ -20,6 +20,11 @@ type PlayerRecord struct {
 	Games            int               `json:"games"`
 	Wins             int               `json:"wins"`
 	BombsPlayed      int               `json:"bombs_played"`
+	RankPoints       int               `json:"rank_points"`
+	RankTier         int               `json:"rank_tier"`
+	RankTitle        string            `json:"rank_title"`
+	WinStreak        int               `json:"win_streak"`
+	BestStreak       int               `json:"best_streak"`
 	SignInStreak     int               `json:"sign_in_streak"`
 	LastSignInDate   string            `json:"last_sign_in_date,omitempty"`
 	ReliefDate       string            `json:"relief_date,omitempty"`
@@ -105,6 +110,32 @@ type Store struct {
 
 var signInRewards = [7]int64{800, 1200, 1500, 2000, 2500, 3200, 5000}
 
+var daoistRealms = []struct {
+	MinPoints int
+	Title     string
+}{
+	{0, "炼气境"},
+	{80, "筑基境"},
+	{200, "金丹境"},
+	{380, "元婴境"},
+	{600, "化神境"},
+	{900, "炼虚境"},
+	{1300, "渡劫境"},
+	{1800, "大乘仙尊"},
+}
+
+func DaoistRealm(points int) (int, string) {
+	tier := 0
+	title := daoistRealms[0].Title
+	for i, r := range daoistRealms {
+		if points >= r.MinPoints {
+			tier = i
+			title = r.Title
+		}
+	}
+	return tier, title
+}
+
 func DefaultShopCatalog() []ShopItem {
 	return []ShopItem{
 		{ItemID: "char_taohua", Kind: "character", TargetID: "taohua", Name: "桃花女修", Description: "仙姿清雅的桃花女修角色", PriceBeans: 0},
@@ -176,6 +207,9 @@ func (s *Store) ensurePlayerLocked(playerID uint64, fallbackBeans int64) *Player
 	if len(p.OwnedCostumes) == 0 {
 		p.OwnedCostumes = []string{"daotong_base"}
 	}
+	tier, title := DaoistRealm(p.RankPoints)
+	p.RankTier = tier
+	p.RankTitle = title
 	return p
 }
 
@@ -238,7 +272,7 @@ func (s *Store) SyncPlayerIdentity(playerID uint64, nickname, characterID, costu
 	return clonePlayer(p)
 }
 
-func (s *Store) RecordRoundOutcome(playerID uint64, nickname string, won bool, bombsInRound int, finalBeans int64) {
+func (s *Store) RecordRoundOutcome(playerID uint64, nickname string, won bool, bombsInRound int, finalBeans int64) (rankUp bool, newTitle string, rankPoints int, winStreak int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -247,18 +281,38 @@ func (s *Store) RecordRoundOutcome(playerID uint64, nickname string, won bool, b
 	if nickname != "" {
 		p.Nickname = nickname
 	}
+	oldTier := p.RankTier
 	p.Games++
 	p.DailyGames++
 	if won {
 		p.Wins++
 		p.DailyWins++
+		p.WinStreak++
+		if p.WinStreak > p.BestStreak {
+			p.BestStreak = p.WinStreak
+		}
+		streakBonus := (p.WinStreak - 1) * 10
+		if streakBonus > 50 {
+			streakBonus = 50
+		}
+		p.RankPoints += 30 + streakBonus + bombsInRound*10
+	} else {
+		p.WinStreak = 0
+		p.RankPoints -= 15
+		if p.RankPoints < 0 {
+			p.RankPoints = 0
+		}
 	}
 	if bombsInRound > 0 {
 		p.BombsPlayed += bombsInRound
 		p.DailyBombs += bombsInRound
 	}
+	newTier, title := DaoistRealm(p.RankPoints)
+	p.RankTier = newTier
+	p.RankTitle = title
 	p.Beans = finalBeans
 	_ = s.persistLocked()
+	return newTier > oldTier, title, p.RankPoints, p.WinStreak
 }
 
 func (s *Store) ClaimSignIn(playerID uint64, now time.Time) (int, int64, PlayerRecord, error) {

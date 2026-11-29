@@ -73,6 +73,49 @@ func NewShuffledDeck(seed int64) []uint32 {
 	return deck
 }
 
+// NewNoShuffleDeck creates a high-excitement "不洗牌" (No-Shuffle) 54-card deck by
+// keeping natural rank clusters (pairs/triples/bombs/runs) intact in 3..5-card packets
+// before shuffling packet order, producing dramatic bomb & airplane hands.
+func NewNoShuffleDeck(seed int64) []uint32 {
+	if seed == 0 {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err == nil {
+			seed = int64(binary.LittleEndian.Uint64(b[:]))
+		}
+		if seed == 0 {
+			seed = 1
+		}
+	}
+	rng := mrand.New(mrand.NewSource(seed))
+
+	// Group by rank (13 quad packets + 1 joker pair packet)
+	packets := make([][]uint32, 0, 14)
+	for r := 0; r < 13; r++ {
+		pkt := []uint32{uint32(r*4 + 0), uint32(r*4 + 1), uint32(r*4 + 2), uint32(r*4 + 3)}
+		rng.Shuffle(len(pkt), func(i, j int) { pkt[i], pkt[j] = pkt[j], pkt[i] })
+		// With 40% probability split a quad into two 2-card pairs to add straights/double-straights variety
+		if rng.Intn(100) < 40 {
+			packets = append(packets, pkt[:2], pkt[2:])
+		} else {
+			packets = append(packets, pkt)
+		}
+	}
+	packets = append(packets, []uint32{SmallJoker, BigJoker})
+
+	rng.Shuffle(len(packets), func(i, j int) { packets[i], packets[j] = packets[j], packets[i] })
+	deck := make([]uint32, 0, DeckSize)
+	for _, pkt := range packets {
+		deck = append(deck, pkt...)
+	}
+	// Lightly swap 4 random pairs so bottom 3 cards & hand edges stay unpredictable
+	for k := 0; k < 4; k++ {
+		i := rng.Intn(DeckSize)
+		j := rng.Intn(DeckSize)
+		deck[i], deck[j] = deck[j], deck[i]
+	}
+	return deck
+}
+
 // SortCardsDesc sorts cards by Doudizhu rank descending, then suit ascending.
 func SortCardsDesc(cards []uint32) {
 	sort.Slice(cards, func(i, j int) bool {

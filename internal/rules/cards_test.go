@@ -106,3 +106,37 @@ func TestFindHints(t *testing.T) {
 	}
 }
 
+func TestNoShuffleDeckValidAndClustered(t *testing.T) {
+	deck := NewNoShuffleDeck(2026)
+	if len(deck) != DeckSize {
+		t.Fatalf("got %d cards, want %d", len(deck), DeckSize)
+	}
+	seen := make(map[uint32]bool, DeckSize)
+	for _, c := range deck {
+		if c >= DeckSize || seen[c] {
+			t.Fatalf("invalid or duplicate card %d in no-shuffle deck", c)
+		}
+		seen[c] = true
+	}
+	// Count bombs across the 3 dealt 17-card hands over 5 seeds to confirm clustering works
+	totalBombs := 0
+	for seed := int64(1); seed <= 5; seed++ {
+		d := NewNoShuffleDeck(seed)
+		for p := 0; p < 3; p++ {
+			var cnt [15]int
+			for _, c := range d[p*17 : (p+1)*17] {
+				cnt[Rank(c)]++
+			}
+			for r := 0; r < 13; r++ {
+				if cnt[r] == 4 {
+					totalBombs++
+				}
+			}
+		}
+	}
+	if totalBombs < 5 {
+		t.Fatalf("expected high bomb density in no-shuffle mode, got only %d bombs across 5 deals", totalBombs)
+	}
+}
+
+

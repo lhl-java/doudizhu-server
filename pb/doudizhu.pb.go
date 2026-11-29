@@ -24,10 +24,11 @@ const (
 type RoomMode int32
 
 const (
-	RoomMode_ROOM_MODE_CLASSIC RoomMode = 0
-	RoomMode_ROOM_MODE_RANKED  RoomMode = 1
-	RoomMode_ROOM_MODE_FRIEND  RoomMode = 2
-	RoomMode_ROOM_MODE_PUZZLE  RoomMode = 3
+	RoomMode_ROOM_MODE_CLASSIC    RoomMode = 0
+	RoomMode_ROOM_MODE_RANKED     RoomMode = 1
+	RoomMode_ROOM_MODE_FRIEND     RoomMode = 2
+	RoomMode_ROOM_MODE_PUZZLE     RoomMode = 3
+	RoomMode_ROOM_MODE_NO_SHUFFLE RoomMode = 4
 )
 
 // Enum value maps for RoomMode.
@@ -37,12 +38,14 @@ var (
 		1: "ROOM_MODE_RANKED",
 		2: "ROOM_MODE_FRIEND",
 		3: "ROOM_MODE_PUZZLE",
+		4: "ROOM_MODE_NO_SHUFFLE",
 	}
 	RoomMode_value = map[string]int32{
-		"ROOM_MODE_CLASSIC": 0,
-		"ROOM_MODE_RANKED":  1,
-		"ROOM_MODE_FRIEND":  2,
-		"ROOM_MODE_PUZZLE":  3,
+		"ROOM_MODE_CLASSIC":    0,
+		"ROOM_MODE_RANKED":     1,
+		"ROOM_MODE_FRIEND":     2,
+		"ROOM_MODE_PUZZLE":     3,
+		"ROOM_MODE_NO_SHUFFLE": 4,
 	}
 )
 
@@ -286,6 +289,8 @@ type SeatInfo struct {
 	IsBot           bool                   `protobuf:"varint,17,opt,name=is_bot,json=isBot,proto3" json:"is_bot,omitempty"`
 	OpenHand        bool                   `protobuf:"varint,18,opt,name=open_hand,json=openHand,proto3" json:"open_hand,omitempty"`                         // true when player activated 明牌
 	OpenHandCards   []uint32               `protobuf:"varint,19,rep,packed,name=open_hand_cards,json=openHandCards,proto3" json:"open_hand_cards,omitempty"` // populated only when open_hand == true
+	RankTitle       string                 `protobuf:"bytes,20,opt,name=rank_title,json=rankTitle,proto3" json:"rank_title,omitempty"`                       // 道境段位（炼气境..大乘仙尊）
+	WinStreak       int32                  `protobuf:"varint,21,opt,name=win_streak,json=winStreak,proto3" json:"win_streak,omitempty"`                      // 当前连胜数
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -451,6 +456,20 @@ func (x *SeatInfo) GetOpenHandCards() []uint32 {
 		return x.OpenHandCards
 	}
 	return nil
+}
+
+func (x *SeatInfo) GetRankTitle() string {
+	if x != nil {
+		return x.RankTitle
+	}
+	return ""
+}
+
+func (x *SeatInfo) GetWinStreak() int32 {
+	if x != nil {
+		return x.WinStreak
+	}
+	return 0
 }
 
 type EnterTableReq struct {
@@ -2059,6 +2078,10 @@ type SeatSettleResult struct {
 	DeltaBeans     int64                  `protobuf:"varint,6,opt,name=delta_beans,json=deltaBeans,proto3" json:"delta_beans,omitempty"`
 	FinalBeans     int64                  `protobuf:"varint,7,opt,name=final_beans,json=finalBeans,proto3" json:"final_beans,omitempty"`
 	RemainingCards []uint32               `protobuf:"varint,8,rep,packed,name=remaining_cards,json=remainingCards,proto3" json:"remaining_cards,omitempty"`
+	RankUp         bool                   `protobuf:"varint,9,opt,name=rank_up,json=rankUp,proto3" json:"rank_up,omitempty"`
+	NewRankTitle   string                 `protobuf:"bytes,10,opt,name=new_rank_title,json=newRankTitle,proto3" json:"new_rank_title,omitempty"`
+	RankPoints     int32                  `protobuf:"varint,11,opt,name=rank_points,json=rankPoints,proto3" json:"rank_points,omitempty"`
+	WinStreak      int32                  `protobuf:"varint,12,opt,name=win_streak,json=winStreak,proto3" json:"win_streak,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -2147,6 +2170,34 @@ func (x *SeatSettleResult) GetRemainingCards() []uint32 {
 		return x.RemainingCards
 	}
 	return nil
+}
+
+func (x *SeatSettleResult) GetRankUp() bool {
+	if x != nil {
+		return x.RankUp
+	}
+	return false
+}
+
+func (x *SeatSettleResult) GetNewRankTitle() string {
+	if x != nil {
+		return x.NewRankTitle
+	}
+	return ""
+}
+
+func (x *SeatSettleResult) GetRankPoints() int32 {
+	if x != nil {
+		return x.RankPoints
+	}
+	return 0
+}
+
+func (x *SeatSettleResult) GetWinStreak() int32 {
+	if x != nil {
+		return x.WinStreak
+	}
+	return 0
 }
 
 type RoundSettleNotify struct {
@@ -2433,7 +2484,7 @@ var File_doudizhu_proto protoreflect.FileDescriptor
 
 const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
-	"\x0edoudizhu.proto\x12\bdoudizhu\"\xf9\x04\n" +
+	"\x0edoudizhu.proto\x12\bdoudizhu\"\xb7\x05\n" +
 	"\bSeatInfo\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -2458,7 +2509,11 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x10last_action_pass\x18\x10 \x01(\bR\x0elastActionPass\x12\x15\n" +
 	"\x06is_bot\x18\x11 \x01(\bR\x05isBot\x12\x1b\n" +
 	"\topen_hand\x18\x12 \x01(\bR\bopenHand\x12&\n" +
-	"\x0fopen_hand_cards\x18\x13 \x03(\rR\ropenHandCards\"\x96\x02\n" +
+	"\x0fopen_hand_cards\x18\x13 \x03(\rR\ropenHandCards\x12\x1d\n" +
+	"\n" +
+	"rank_title\x18\x14 \x01(\tR\trankTitle\x12\x1d\n" +
+	"\n" +
+	"win_streak\x18\x15 \x01(\x05R\twinStreak\"\x96\x02\n" +
 	"\rEnterTableReq\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12\x1b\n" +
@@ -2615,7 +2670,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\fis_new_trick\x18\t \x01(\bR\n" +
 	"isNewTrick\x121\n" +
 	"\x15turn_deadline_unix_ms\x18\n" +
-	" \x01(\x03R\x12turnDeadlineUnixMs\"\x93\x02\n" +
+	" \x01(\x03R\x12turnDeadlineUnixMs\"\x92\x03\n" +
 	"\x10SeatSettleResult\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -2628,7 +2683,14 @@ const file_doudizhu_proto_rawDesc = "" +
 	"deltaBeans\x12\x1f\n" +
 	"\vfinal_beans\x18\a \x01(\x03R\n" +
 	"finalBeans\x12'\n" +
-	"\x0fremaining_cards\x18\b \x03(\rR\x0eremainingCards\"\xb2\x03\n" +
+	"\x0fremaining_cards\x18\b \x03(\rR\x0eremainingCards\x12\x17\n" +
+	"\arank_up\x18\t \x01(\bR\x06rankUp\x12$\n" +
+	"\x0enew_rank_title\x18\n" +
+	" \x01(\tR\fnewRankTitle\x12\x1f\n" +
+	"\vrank_points\x18\v \x01(\x05R\n" +
+	"rankPoints\x12\x1d\n" +
+	"\n" +
+	"win_streak\x18\f \x01(\x05R\twinStreak\"\xb2\x03\n" +
 	"\x11RoundSettleNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12!\n" +
@@ -2653,12 +2715,13 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x0eserver_unix_ms\x18\x02 \x01(\x03R\fserverUnixMs\";\n" +
 	"\vErrorNotify\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage*c\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage*}\n" +
 	"\bRoomMode\x12\x15\n" +
 	"\x11ROOM_MODE_CLASSIC\x10\x00\x12\x14\n" +
 	"\x10ROOM_MODE_RANKED\x10\x01\x12\x14\n" +
 	"\x10ROOM_MODE_FRIEND\x10\x02\x12\x14\n" +
-	"\x10ROOM_MODE_PUZZLE\x10\x03*l\n" +
+	"\x10ROOM_MODE_PUZZLE\x10\x03\x12\x18\n" +
+	"\x14ROOM_MODE_NO_SHUFFLE\x10\x04*l\n" +
 	"\n" +
 	"TablePhase\x12\x11\n" +
 	"\rPHASE_WAITING\x10\x00\x12\x11\n" +

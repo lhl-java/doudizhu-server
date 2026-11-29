@@ -53,6 +53,7 @@ func DefaultTiers() []TierConfig {
 		{TierID: 1, Name: "青云新手场", BaseScore: 100, MinBeans: 1000, Mode: "classic"},
 		{TierID: 2, Name: "玉清进阶场", BaseScore: 500, MinBeans: 5000, Mode: "classic"},
 		{TierID: 3, Name: "紫霄大师场", BaseScore: 2000, MinBeans: 20000, Mode: "ranked"},
+		{TierID: 4, Name: "天劫不洗牌场", BaseScore: 300, MinBeans: 2000, Mode: "no_shuffle"},
 	}
 }
 
@@ -280,7 +281,7 @@ func (m *Manager) MatchOrCreateClassic(playerID uint64, tierID uint32) (uint64, 
 
 	for _, tbl := range m.tables {
 		tbl.mu.Lock()
-		canJoin := (tbl.Mode == pb.RoomMode_ROOM_MODE_CLASSIC || tbl.Mode == pb.RoomMode_ROOM_MODE_RANKED) &&
+		canJoin := (tbl.Mode == pb.RoomMode_ROOM_MODE_CLASSIC || tbl.Mode == pb.RoomMode_ROOM_MODE_RANKED || tbl.Mode == pb.RoomMode_ROOM_MODE_NO_SHUFFLE) &&
 			tbl.TierID == tc.TierID &&
 			tbl.Phase == pb.TablePhase_PHASE_WAITING &&
 			tbl.freeSeatLocked() >= 0
@@ -293,6 +294,8 @@ func (m *Manager) MatchOrCreateClassic(playerID uint64, tierID uint32) (uint64, 
 	mode := pb.RoomMode_ROOM_MODE_CLASSIC
 	if tc.Mode == "ranked" {
 		mode = pb.RoomMode_ROOM_MODE_RANKED
+	} else if tc.Mode == "no_shuffle" {
+		mode = pb.RoomMode_ROOM_MODE_NO_SHUFFLE
 	}
 	tbl := m.newTableLocked(mode, tc.TierID, tc.BaseScore, "")
 	return tbl.ID, m.bridge.IssueTicket(playerID, tbl.ID, 15*time.Minute), nil
@@ -1171,7 +1174,12 @@ func (t *Table) startRoundLocked() {
 	t.BombCount = 0
 	t.RocketCount = 0
 
-	deck := rules.NewShuffledDeck(t.DeckSeed)
+	var deck []uint32
+	if t.Mode == pb.RoomMode_ROOM_MODE_NO_SHUFFLE {
+		deck = rules.NewNoShuffleDeck(t.DeckSeed)
+	} else {
+		deck = rules.NewShuffledDeck(t.DeckSeed)
+	}
 	if t.DeckSeed != 0 {
 		t.DeckSeed++
 	}
@@ -1275,6 +1283,10 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			}
 		}
 
+		var rankUp bool
+		var newRankTitle string
+		var rankPoints int
+		var winStreak int
 		if !s.IsBot && t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
 			key := fmt.Sprintf("ddz:%d:r%d:p%d", t.ID, t.RoundNo, s.PlayerID)
 			finalBeans, err := t.bridge.CommitSettlement(ctx, platform.SettlementCommit{
@@ -1294,9 +1306,13 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 					s.Beans = 0
 				}
 			}
-			t.st.RecordRoundOutcome(s.PlayerID, s.Nickname, isWinner, s.BombsInRound, s.Beans)
+			rankUp, newRankTitle, rankPoints, winStreak = t.st.RecordRoundOutcome(s.PlayerID, s.Nickname, isWinner, s.BombsInRound, s.Beans)
 		} else if !s.IsBot && t.Mode == pb.RoomMode_ROOM_MODE_PUZZLE {
-			s.Beans = t.st.GetPlayer(s.PlayerID).Beans
+			p := t.st.GetPlayer(s.PlayerID)
+			s.Beans = p.Beans
+			newRankTitle = p.RankTitle
+			rankPoints = p.RankPoints
+			winStreak = p.WinStreak
 		} else {
 			s.Beans += delta
 			if s.Beans < 0 {
@@ -1313,6 +1329,10 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			DeltaBeans:     delta,
 			FinalBeans:     s.Beans,
 			RemainingCards: append([]uint32(nil), s.Hand...),
+			RankUp:         rankUp,
+			NewRankTitle:   newRankTitle,
+			RankPoints:     int32(rankPoints),
+			WinStreak:      int32(winStreak),
 		})
 		replaySeats = append(replaySeats, store.ReplaySeatSummary{
 			SeatIndex: i, PlayerID: s.PlayerID, Nickname: s.Nickname,
@@ -1362,6 +1382,20 @@ func (t *Table) freeSeatLocked() int32 {
 	return -1
 }
 
+func (t *Table) seatRankTitleLocked(s *Seat) string {
+	if s == nil || s.IsBot || t.st == nil {
+		return "炼气境"
+	}
+	return t.st.GetPlayer(s.PlayerID).RankTitle
+}
+
+func (t *Table) seatWinStreakLocked(s *Seat) int32 {
+	if s == nil || s.IsBot || t.st == nil {
+		return 0
+	}
+	return int32(t.st.GetPlayer(s.PlayerID).WinStreak)
+}
+
 func (t *Table) findPlayerSeatLocked(playerID uint64) int32 {
 	for i := int32(0); i < 3; i++ {
 		if t.Seats[i] != nil && t.Seats[i].PlayerID == playerID {
@@ -1406,6 +1440,8 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 			LastActionPass:  s.LastActionPass,
 			IsBot:           s.IsBot,
 			OpenHand:        s.OpenHand,
+			RankTitle:       t.seatRankTitleLocked(s),
+			WinStreak:       t.seatWinStreakLocked(s),
 		}
 		if s.OpenHand {
 			info.OpenHandCards = append([]uint32(nil), s.Hand...)

@@ -612,6 +612,43 @@ func TestOpenHandSpectatePuzzlesAndEconomy(t *testing.T) {
 	if !repOut.Ok || len(repOut.Replays) < 1 {
 		t.Fatalf("expected >=1 replay recorded, got %+v", repOut)
 	}
+
+	// 4. Test Tier 4 No-Shuffle mode (天劫不洗牌场) + Daoist realm title & win streak in settlement
+	nsBody, _ := json.Marshal(map[string]any{"player_id": uint64(3101), "tier_id": uint32(4)})
+	nsResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/match/join", "application/json", bytes.NewReader(nsBody))
+	if err != nil {
+		t.Fatalf("no_shuffle match http: %v", err)
+	}
+	var nsOut struct {
+		Ok      bool   `json:"ok"`
+		TableID uint64 `json:"table_id"`
+		Ticket  string `json:"ticket"`
+	}
+	_ = json.NewDecoder(nsResp.Body).Decode(&nsOut)
+	_ = nsResp.Body.Close()
+	if !nsOut.Ok || nsOut.TableID == 0 {
+		t.Fatalf("tier 4 match failed: %+v", nsOut)
+	}
+	wsNS := dialWS(t, srv.WSAddr())
+	defer wsNS.Close()
+	if err := wsNS.Send(&pb.EnterTableReq{
+		TableId:  nsOut.TableID,
+		PlayerId: 3101,
+		Nickname: "天劫道友",
+		Ticket:   nsOut.Ticket,
+	}); err != nil {
+		t.Fatalf("no_shuffle enter send: %v", err)
+	}
+	nsf := readUntil(t, wsNS, "doudizhu.EnterTableResp")
+	var nsr pb.EnterTableResp
+	_ = proto.Unmarshal(nsf.Payload, &nsr)
+	if !nsr.GetOk() || nsr.GetSnapshot().GetMode() != pb.RoomMode_ROOM_MODE_NO_SHUFFLE || nsr.GetSnapshot().GetBaseScore() != 300 {
+		t.Fatalf("expected ROOM_MODE_NO_SHUFFLE with base 300, got ok=%v mode=%v base=%d",
+			nsr.GetOk(), nsr.GetSnapshot().GetMode(), nsr.GetSnapshot().GetBaseScore())
+	}
+	if len(nsr.GetSnapshot().GetSeats()) == 0 || nsr.GetSnapshot().GetSeats()[0].GetRankTitle() == "" {
+		t.Fatalf("expected non-empty Daoist rank_title on seat, got %+v", nsr.GetSnapshot().GetSeats())
+	}
 }
 
 
