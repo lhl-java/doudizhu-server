@@ -27,6 +27,7 @@ type Config struct {
 	WSAddr        string
 	PublicTCPHost string
 	PublicWSURL   string
+	StaticArtDir  string
 	TickInterval  time.Duration
 }
 
@@ -105,6 +106,13 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/ddz/match/join", s.withCORS(s.handleMatchJoin))
 	httpMux.HandleFunc("/api/ddz/friend/create", s.withCORS(s.handleFriendCreate))
 	httpMux.HandleFunc("/api/ddz/friend/join", s.withCORS(s.handleFriendJoin))
+	if s.cfg.StaticArtDir != "" {
+		fs := http.StripPrefix("/art/", http.FileServer(http.Dir(s.cfg.StaticArtDir)))
+		httpMux.HandleFunc("/art/", s.withCORS(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			fs.ServeHTTP(w, r)
+		}))
+	}
 	s.httpSrv = &http.Server{Handler: httpMux, ReadHeaderTimeout: 10 * time.Second}
 
 	wsMux := http.NewServeMux()

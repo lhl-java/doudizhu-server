@@ -24,6 +24,7 @@ func main() {
 	ticketSecret := flag.String("ticket-secret", "", "HMAC secret for table tickets (empty = dev mode)")
 	startBeans := flag.Int64("start-beans", 10000, "Initial beans for new players in standalone mode")
 	dataFile := flag.String("data-file", "run/ddz_state.json", "Durable JSON state file path (empty = in-memory)")
+	artDir := flag.String("art-dir", "", "Optional exported DdzArt directory to serve over /art/ with CORS for WebGL/WeChat dev")
 	flag.Parse()
 
 	st, err := store.Open(*dataFile, *startBeans)
@@ -46,6 +47,7 @@ func main() {
 		WSAddr:        *wsAddr,
 		PublicTCPHost: *publicTCP,
 		PublicWSURL:   *publicWS,
+		StaticArtDir:  *artDir,
 	}, bridge, st)
 	if err := srv.Start(); err != nil {
 		log.Fatalf("start ddz-battle failed: %v", err)
