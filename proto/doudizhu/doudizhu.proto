@@ -14,6 +14,7 @@ enum RoomMode {
   ROOM_MODE_CLASSIC = 0;
   ROOM_MODE_RANKED = 1;
   ROOM_MODE_FRIEND = 2;
+  ROOM_MODE_PUZZLE = 3;
 }
 
 enum TablePhase {
@@ -67,6 +68,8 @@ message SeatInfo {
   repeated uint32 last_action_cards = 15;
   bool last_action_pass = 16;
   bool is_bot = 17;
+  bool open_hand = 18;               // true when player activated 明牌
+  repeated uint32 open_hand_cards = 19; // populated only when open_hand == true
 }
 
 message EnterTableReq {
@@ -78,6 +81,7 @@ message EnterTableReq {
   string costume_id = 6;
   string ticket = 7;
   uint32 tier_id = 8;
+  bool is_spectator = 9;
 }
 
 message EnterTableResp {
@@ -86,6 +90,24 @@ message EnterTableResp {
   uint64 table_id = 3;
   int32 seat_index = 4;
   TableSnapshotNotify snapshot = 5;
+  bool is_spectator = 6;
+}
+
+message StartPuzzleReq {
+  string puzzle_id = 1;
+  uint64 player_id = 2;
+  string nickname = 3;
+  string character_id = 4;
+  string costume_id = 5;
+}
+
+message OpenHandReq {}
+
+message OpenHandNotify {
+  uint64 table_id = 1;
+  int32 seat_index = 2;
+  repeated uint32 cards = 3;
+  int32 multiplier = 4;
 }
 
 message ReadyReq {
@@ -98,8 +120,6 @@ message ToggleTrusteeshipReq {
   bool enabled = 1;
 }
 
-// Explicitly request server-driven companion seats for open slots in a waiting table.
-// Default matchmaking and friend rooms wait for real human players unless this is sent.
 message FillBotsReq {}
 
 message UpdateCosmeticReq {
@@ -109,7 +129,7 @@ message UpdateCosmeticReq {
 
 message ChatReq {
   int32 preset_id = 1;
-  string expression = 2; // calm/smile/laugh/thinking/surprise/smug/sad/angry
+  string expression = 2;
   string text = 3;
 }
 
@@ -125,7 +145,6 @@ message ChatNotify {
 }
 
 message BidReq {
-  // 0 = pass (不叫), 1/2/3 = score bid (1分/2分/3分)
   int32 score = 1;
 }
 
@@ -153,18 +172,21 @@ message TableSnapshotNotify {
   TablePhase phase = 6;
   int64 base_score = 7;
   int32 multiplier = 8;
-  int32 landlord_seat = 9;      // -1 before landlord is confirmed
-  int32 current_turn_seat = 10; // -1 when waiting/doubling/settled
-  int32 last_play_seat = 11;    // -1 when trick is open
+  int32 landlord_seat = 9;
+  int32 current_turn_seat = 10;
+  int32 last_play_seat = 11;
   HandType last_play_type = 12;
   repeated uint32 last_play_cards = 13;
-  repeated uint32 bottom_cards = 14; // revealed only after landlord is confirmed
+  repeated uint32 bottom_cards = 14;
   int32 my_seat = 15;
-  repeated uint32 my_hand = 16;      // private to receiver seat
+  repeated uint32 my_hand = 16;
   repeated SeatInfo seats = 17;
   int64 turn_deadline_unix_ms = 18;
   int64 server_unix_ms = 19;
-  repeated uint32 played_cards_history = 20; // for card counter (记牌器) & reconnect recovery
+  repeated uint32 played_cards_history = 20;
+  bool is_spectator = 21;
+  string puzzle_id = 22;
+  int32 spectator_count = 23;
 }
 
 message DealCardsNotify {
@@ -237,6 +259,8 @@ message RoundSettleNotify {
   int64 base_score = 8;
   int32 final_multiplier = 9;
   repeated SeatSettleResult results = 10;
+  string puzzle_id = 11;
+  int64 puzzle_bonus_beans = 12;
 }
 
 message PingReq {

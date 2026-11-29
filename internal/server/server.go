@@ -14,6 +14,7 @@ import (
 
 	"doudizhu_server/internal/codec"
 	"doudizhu_server/internal/platform"
+	"doudizhu_server/internal/store"
 	"doudizhu_server/internal/table"
 	"doudizhu_server/pb"
 
@@ -45,6 +46,10 @@ type Server struct {
 }
 
 func New(cfg Config, bridge platform.Bridge) *Server {
+	return NewWithStore(cfg, bridge, nil)
+}
+
+func NewWithStore(cfg Config, bridge platform.Bridge, st *store.Store) *Server {
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":18082"
 	}
@@ -60,7 +65,7 @@ func New(cfg Config, bridge platform.Bridge) *Server {
 	return &Server{
 		cfg:     cfg,
 		bridge:  bridge,
-		manager: table.NewManager(bridge),
+		manager: table.NewManagerWithStore(bridge, st),
 		stopCh:  make(chan struct{}),
 	}
 }
@@ -88,6 +93,15 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/ddz/tables", s.withCORS(s.handleTables))
 	httpMux.HandleFunc("/api/ddz/profile", s.withCORS(s.handleProfile))
 	httpMux.HandleFunc("/api/ddz/leaderboard", s.withCORS(s.handleLeaderboard))
+	httpMux.HandleFunc("/api/ddz/signin", s.withCORS(s.handleSignIn))
+	httpMux.HandleFunc("/api/ddz/relief", s.withCORS(s.handleRelief))
+	httpMux.HandleFunc("/api/ddz/tasks", s.withCORS(s.handleTasks))
+	httpMux.HandleFunc("/api/ddz/tasks/claim", s.withCORS(s.handleTaskClaim))
+	httpMux.HandleFunc("/api/ddz/shop", s.withCORS(s.handleShop))
+	httpMux.HandleFunc("/api/ddz/shop/buy", s.withCORS(s.handleShopBuy))
+	httpMux.HandleFunc("/api/ddz/puzzles", s.withCORS(s.handlePuzzles))
+	httpMux.HandleFunc("/api/ddz/replays", s.withCORS(s.handleReplays))
+	httpMux.HandleFunc("/api/ddz/spectate", s.withCORS(s.handleSpectate))
 	httpMux.HandleFunc("/api/ddz/match/join", s.withCORS(s.handleMatchJoin))
 	httpMux.HandleFunc("/api/ddz/friend/create", s.withCORS(s.handleFriendCreate))
 	httpMux.HandleFunc("/api/ddz/friend/join", s.withCORS(s.handleFriendJoin))
@@ -181,32 +195,168 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleTiers(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"tiers": s.manager.ListTiers(),
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"tiers": s.manager.ListTiers()})
 }
 
 func (s *Server) handleTables(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"tables": s.manager.ListActiveTables(),
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"tables": s.manager.ListActiveTables()})
 }
 
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
-	pidStr := r.URL.Query().Get("player_id")
-	pid, err := strconv.ParseUint(pidStr, 10, 64)
+	pid, err := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
 	if err != nil || pid == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
 		return
 	}
-	prof := s.manager.GetProfile(r.Context(), pid)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": prof})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": s.manager.GetProfile(r.Context(), pid)})
 }
 
 func (s *Server) handleLeaderboard(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "entries": s.manager.Leaderboard(20)})
+}
+
+func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	streak, reward, prof, err := s.manager.Store().ClaimSignIn(req.PlayerID, time.Now())
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "streak": streak, "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "streak": streak, "reward_beans": reward, "profile": prof})
+}
+
+func (s *Server) handleRelief(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	grant, rem, prof, err := s.manager.Store().ClaimRelief(req.PlayerID, time.Now())
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grant_beans": grant, "remaining_today": rem, "profile": prof})
+}
+
+func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
+	pid, err := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
+	if err != nil || pid == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tasks": s.manager.Store().ListTasks(pid, time.Now())})
+}
+
+func (s *Server) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		TaskID   string `json:"task_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.TaskID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid request"})
+		return
+	}
+	reward, prof, err := s.manager.Store().ClaimTask(req.PlayerID, req.TaskID, time.Now())
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reward_beans": reward, "profile": prof})
+}
+
+func (s *Server) handleShop(w http.ResponseWriter, r *http.Request) {
+	pid, err := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
+	if err != nil || pid == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "items": s.manager.Store().ListShop(pid)})
+}
+
+func (s *Server) handleShopBuy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		ItemID   string `json:"item_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.ItemID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid request"})
+		return
+	}
+	item, prof, err := s.manager.Store().BuyShopItem(req.PlayerID, req.ItemID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "item": item, "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item, "profile": prof})
+}
+
+func (s *Server) handlePuzzles(w http.ResponseWriter, r *http.Request) {
+	pid, _ := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
+	tcpAddr, wsURL := s.endpoints()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"entries": s.manager.Leaderboard(20),
+		"ok":       true,
+		"puzzles":  s.manager.ListPuzzles(pid),
+		"tcp_addr": tcpAddr,
+		"ws_url":   wsURL,
+	})
+}
+
+func (s *Server) handleReplays(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "replays": s.manager.Store().ListReplays(limit)})
+}
+
+func (s *Server) handleSpectate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		TableID  uint64 `json:"table_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.TableID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id or table_id"})
+		return
+	}
+	tableID, ticket, err := s.manager.IssueSpectateTicket(req.PlayerID, req.TableID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"table_id":     tableID,
+		"ticket":       ticket,
+		"is_spectator": true,
+		"tcp_addr":     tcpAddr,
+		"ws_url":       wsURL,
 	})
 }
 
@@ -389,15 +539,16 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 type connSession struct {
-	srv      *Server
-	sink     table.ClientSink
-	playerID uint64
-	tbl      *table.Table
+	srv         *Server
+	sink        table.ClientSink
+	playerID    uint64
+	isSpectator bool
+	tbl         *table.Table
 }
 
 func (c *connSession) onClose() {
 	if c.tbl != nil && c.playerID != 0 {
-		c.srv.manager.Disconnect(c.tbl, c.playerID, c.sink)
+		c.srv.manager.Disconnect(c.tbl, c.playerID, c.sink, c.isSpectator)
 	}
 }
 
@@ -426,16 +577,49 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 		c.tbl = tbl
 		c.playerID = req.GetPlayerId()
+		c.isSpectator = req.GetIsSpectator()
+		_ = c.sink.Send(&pb.EnterTableResp{
+			Ok:          true,
+			TableId:     tbl.ID,
+			SeatIndex:   seatIdx,
+			Snapshot:    snap,
+			IsSpectator: c.isSpectator,
+		})
+		if !c.isSpectator {
+			tbl.TryStartIfReady()
+		}
+
+	case "doudizhu.StartPuzzleReq":
+		var req pb.StartPuzzleReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			_ = c.sink.Send(&pb.EnterTableResp{Ok: false, ErrMsg: err.Error()})
+			return
+		}
+		tbl, seatIdx, snap, err := c.srv.manager.StartPuzzle(ctx, &req, c.sink)
+		if err != nil {
+			_ = c.sink.Send(&pb.EnterTableResp{Ok: false, ErrMsg: err.Error()})
+			return
+		}
+		c.tbl = tbl
+		c.playerID = req.GetPlayerId()
+		c.isSpectator = false
 		_ = c.sink.Send(&pb.EnterTableResp{
 			Ok:        true,
 			TableId:   tbl.ID,
 			SeatIndex: seatIdx,
 			Snapshot:  snap,
 		})
-		tbl.TryStartIfReady()
+
+	case "doudizhu.OpenHandReq":
+		if c.tbl == nil || c.isSpectator {
+			return
+		}
+		if err := c.tbl.HandleOpenHand(c.playerID); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
 
 	case "doudizhu.ReadyReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.ReadyReq
@@ -450,14 +634,15 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		if c.tbl == nil {
 			return
 		}
-		if err := c.srv.manager.LeaveTable(c.tbl, c.playerID); err != nil {
+		if err := c.srv.manager.LeaveTable(c.tbl, c.playerID, c.sink, c.isSpectator); err != nil {
 			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
 			return
 		}
 		c.tbl = nil
+		c.isSpectator = false
 
 	case "doudizhu.ToggleTrusteeshipReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.ToggleTrusteeshipReq
@@ -469,7 +654,7 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 
 	case "doudizhu.FillBotsReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		if err := c.srv.manager.FillBots(c.tbl); err != nil {
@@ -477,7 +662,7 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 
 	case "doudizhu.UpdateCosmeticReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.UpdateCosmeticReq
@@ -489,7 +674,7 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 
 	case "doudizhu.ChatReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.ChatReq
@@ -501,7 +686,7 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 
 	case "doudizhu.BidReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.BidReq
@@ -513,7 +698,7 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 
 	case "doudizhu.DoubleReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.DoubleReq
@@ -525,7 +710,7 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		}
 
 	case "doudizhu.PlayCardsReq":
-		if c.tbl == nil {
+		if c.tbl == nil || c.isSpectator {
 			return
 		}
 		var req pb.PlayCardsReq

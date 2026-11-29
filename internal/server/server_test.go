@@ -489,3 +489,129 @@ func TestFriendRoomChatAndTimeoutTrusteeship(t *testing.T) {
 	}
 }
 
+// TestOpenHandSpectatePuzzlesAndEconomy verifies 明牌 (OpenHand), Spectator mode,
+// solving Endgame Puzzle #1 with bonus beans, and HTTP SignIn/Shop/Replays.
+func TestOpenHandSpectatePuzzlesAndEconomy(t *testing.T) {
+	bridge := platform.NewMemoryBridge(10000, "")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 20 * time.Millisecond,
+	}, bridge)
+	srv.Manager().SetTimingConfig(table.TimingConfig{
+		BidTimeout:       50 * time.Millisecond,
+		DoubleTimeout:    50 * time.Millisecond,
+		PlayTimeout:      50 * time.Millisecond,
+		TrusteeshipDelay: 15 * time.Millisecond,
+		BotThinkDelay:    15 * time.Millisecond,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Test Endgame Puzzle #1 via WebSocket (BigJoker+SmallJoker, 2♠, 3♠+3♥ -> guaranteed clear!)
+	wsPuzzle := dialWS(t, srv.WSAddr())
+	defer wsPuzzle.Close()
+	if err := wsPuzzle.Send(&pb.StartPuzzleReq{
+		PuzzleId: "puzzle_1", PlayerId: 3001, Nickname: "破局道人",
+	}); err != nil {
+		t.Fatalf("start puzzle: %v", err)
+	}
+	ef := readUntil(t, wsPuzzle, "doudizhu.EnterTableResp")
+	var er pb.EnterTableResp
+	_ = proto.Unmarshal(ef.Payload, &er)
+	if !er.GetOk() || er.GetSnapshot().GetPuzzleId() != "puzzle_1" {
+		t.Fatalf("puzzle enter failed: %+v", &er)
+	}
+	// Activate 明牌 on puzzle table (doubles multiplier)
+	if err := wsPuzzle.Send(&pb.OpenHandReq{}); err != nil {
+		t.Fatalf("open hand: %v", err)
+	}
+	ohf := readUntil(t, wsPuzzle, "doudizhu.OpenHandNotify")
+	var ohn pb.OpenHandNotify
+	_ = proto.Unmarshal(ohf.Payload, &ohn)
+	if len(ohn.GetCards()) != 5 || ohn.GetMultiplier() != 4 {
+		t.Fatalf("unexpected open hand notify: %+v", &ohn)
+	}
+	// Play Rocket (52,53) -> bots pass -> Play 2♠ (48) -> bots pass -> Play pair 3♠,3♥ (0,1) -> win!
+	if err := wsPuzzle.Send(&pb.PlayCardsReq{Cards: []uint32{52, 53}}); err != nil {
+		t.Fatalf("play rocket: %v", err)
+	}
+	// Wait until bots pass and trick returns to seat 0
+	for {
+		f := readUntil(t, wsPuzzle, "doudizhu.PlayCardsNotify")
+		var pn pb.PlayCardsNotify
+		_ = proto.Unmarshal(f.Payload, &pn)
+		if pn.GetIsNewTrick() && pn.GetNextTurnSeat() == 0 {
+			break
+		}
+	}
+	if err := wsPuzzle.Send(&pb.PlayCardsReq{Cards: []uint32{48}}); err != nil {
+		t.Fatalf("play 2: %v", err)
+	}
+	for {
+		f := readUntil(t, wsPuzzle, "doudizhu.PlayCardsNotify")
+		var pn pb.PlayCardsNotify
+		_ = proto.Unmarshal(f.Payload, &pn)
+		if pn.GetIsNewTrick() && pn.GetNextTurnSeat() == 0 {
+			break
+		}
+	}
+	if err := wsPuzzle.Send(&pb.PlayCardsReq{Cards: []uint32{0, 1}}); err != nil {
+		t.Fatalf("play 33: %v", err)
+	}
+	sf := readUntil(t, wsPuzzle, "doudizhu.RoundSettleNotify")
+	var sn pb.RoundSettleNotify
+	_ = proto.Unmarshal(sf.Payload, &sn)
+	if !sn.GetLandlordWon() || sn.GetPuzzleBonusBeans() != 500 {
+		t.Fatalf("expected puzzle_1 win with +500 bonus, got %+v", &sn)
+	}
+
+	// 2. Test Spectator joining an active friend room
+	tableID, _, _, _ := srv.Manager().CreateFriendRoom(3002, 100)
+	wsSpec := dialWS(t, srv.WSAddr())
+	defer wsSpec.Close()
+	if err := wsSpec.Send(&pb.EnterTableReq{TableId: tableID, PlayerId: 3099, IsSpectator: true}); err != nil {
+		t.Fatalf("spectate send: %v", err)
+	}
+	spf := readUntil(t, wsSpec, "doudizhu.EnterTableResp")
+	var spr pb.EnterTableResp
+	_ = proto.Unmarshal(spf.Payload, &spr)
+	if !spr.GetOk() || !spr.GetIsSpectator() || spr.GetSeatIndex() != -1 {
+		t.Fatalf("spectator enter failed: %+v", &spr)
+	}
+
+	// 3. Test HTTP SignIn + Replays endpoints
+	siBody, _ := json.Marshal(map[string]any{"player_id": uint64(3001)})
+	siResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/signin", "application/json", bytes.NewReader(siBody))
+	if err != nil {
+		t.Fatalf("signin http: %v", err)
+	}
+	var siOut struct {
+		Ok          bool  `json:"ok"`
+		RewardBeans int64 `json:"reward_beans"`
+	}
+	_ = json.NewDecoder(siResp.Body).Decode(&siOut)
+	_ = siResp.Body.Close()
+	if !siOut.Ok || siOut.RewardBeans != 800 {
+		t.Fatalf("unexpected signin resp: %+v", siOut)
+	}
+
+	repResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/replays?limit=5")
+	if err != nil {
+		t.Fatalf("replays http: %v", err)
+	}
+	var repOut struct {
+		Ok      bool `json:"ok"`
+		Replays []any `json:"replays"`
+	}
+	_ = json.NewDecoder(repResp.Body).Decode(&repOut)
+	_ = repResp.Body.Close()
+	if !repOut.Ok || len(repOut.Replays) < 1 {
+		t.Fatalf("expected >=1 replay recorded, got %+v", repOut)
+	}
+}
+
+

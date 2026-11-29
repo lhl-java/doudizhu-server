@@ -27,6 +27,7 @@ const (
 	RoomMode_ROOM_MODE_CLASSIC RoomMode = 0
 	RoomMode_ROOM_MODE_RANKED  RoomMode = 1
 	RoomMode_ROOM_MODE_FRIEND  RoomMode = 2
+	RoomMode_ROOM_MODE_PUZZLE  RoomMode = 3
 )
 
 // Enum value maps for RoomMode.
@@ -35,11 +36,13 @@ var (
 		0: "ROOM_MODE_CLASSIC",
 		1: "ROOM_MODE_RANKED",
 		2: "ROOM_MODE_FRIEND",
+		3: "ROOM_MODE_PUZZLE",
 	}
 	RoomMode_value = map[string]int32{
 		"ROOM_MODE_CLASSIC": 0,
 		"ROOM_MODE_RANKED":  1,
 		"ROOM_MODE_FRIEND":  2,
+		"ROOM_MODE_PUZZLE":  3,
 	}
 )
 
@@ -281,6 +284,8 @@ type SeatInfo struct {
 	LastActionCards []uint32               `protobuf:"varint,15,rep,packed,name=last_action_cards,json=lastActionCards,proto3" json:"last_action_cards,omitempty"`
 	LastActionPass  bool                   `protobuf:"varint,16,opt,name=last_action_pass,json=lastActionPass,proto3" json:"last_action_pass,omitempty"`
 	IsBot           bool                   `protobuf:"varint,17,opt,name=is_bot,json=isBot,proto3" json:"is_bot,omitempty"`
+	OpenHand        bool                   `protobuf:"varint,18,opt,name=open_hand,json=openHand,proto3" json:"open_hand,omitempty"`                         // true when player activated 明牌
+	OpenHandCards   []uint32               `protobuf:"varint,19,rep,packed,name=open_hand_cards,json=openHandCards,proto3" json:"open_hand_cards,omitempty"` // populated only when open_hand == true
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -434,6 +439,20 @@ func (x *SeatInfo) GetIsBot() bool {
 	return false
 }
 
+func (x *SeatInfo) GetOpenHand() bool {
+	if x != nil {
+		return x.OpenHand
+	}
+	return false
+}
+
+func (x *SeatInfo) GetOpenHandCards() []uint32 {
+	if x != nil {
+		return x.OpenHandCards
+	}
+	return nil
+}
+
 type EnterTableReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TableId       uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
@@ -444,6 +463,7 @@ type EnterTableReq struct {
 	CostumeId     string                 `protobuf:"bytes,6,opt,name=costume_id,json=costumeId,proto3" json:"costume_id,omitempty"`
 	Ticket        string                 `protobuf:"bytes,7,opt,name=ticket,proto3" json:"ticket,omitempty"`
 	TierId        uint32                 `protobuf:"varint,8,opt,name=tier_id,json=tierId,proto3" json:"tier_id,omitempty"`
+	IsSpectator   bool                   `protobuf:"varint,9,opt,name=is_spectator,json=isSpectator,proto3" json:"is_spectator,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -534,6 +554,13 @@ func (x *EnterTableReq) GetTierId() uint32 {
 	return 0
 }
 
+func (x *EnterTableReq) GetIsSpectator() bool {
+	if x != nil {
+		return x.IsSpectator
+	}
+	return false
+}
+
 type EnterTableResp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
@@ -541,6 +568,7 @@ type EnterTableResp struct {
 	TableId       uint64                 `protobuf:"varint,3,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
 	SeatIndex     int32                  `protobuf:"varint,4,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
 	Snapshot      *TableSnapshotNotify   `protobuf:"bytes,5,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	IsSpectator   bool                   `protobuf:"varint,6,opt,name=is_spectator,json=isSpectator,proto3" json:"is_spectator,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -610,6 +638,193 @@ func (x *EnterTableResp) GetSnapshot() *TableSnapshotNotify {
 	return nil
 }
 
+func (x *EnterTableResp) GetIsSpectator() bool {
+	if x != nil {
+		return x.IsSpectator
+	}
+	return false
+}
+
+type StartPuzzleReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PuzzleId      string                 `protobuf:"bytes,1,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
+	PlayerId      uint64                 `protobuf:"varint,2,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Nickname      string                 `protobuf:"bytes,3,opt,name=nickname,proto3" json:"nickname,omitempty"`
+	CharacterId   string                 `protobuf:"bytes,4,opt,name=character_id,json=characterId,proto3" json:"character_id,omitempty"`
+	CostumeId     string                 `protobuf:"bytes,5,opt,name=costume_id,json=costumeId,proto3" json:"costume_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartPuzzleReq) Reset() {
+	*x = StartPuzzleReq{}
+	mi := &file_doudizhu_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartPuzzleReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartPuzzleReq) ProtoMessage() {}
+
+func (x *StartPuzzleReq) ProtoReflect() protoreflect.Message {
+	mi := &file_doudizhu_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartPuzzleReq.ProtoReflect.Descriptor instead.
+func (*StartPuzzleReq) Descriptor() ([]byte, []int) {
+	return file_doudizhu_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *StartPuzzleReq) GetPuzzleId() string {
+	if x != nil {
+		return x.PuzzleId
+	}
+	return ""
+}
+
+func (x *StartPuzzleReq) GetPlayerId() uint64 {
+	if x != nil {
+		return x.PlayerId
+	}
+	return 0
+}
+
+func (x *StartPuzzleReq) GetNickname() string {
+	if x != nil {
+		return x.Nickname
+	}
+	return ""
+}
+
+func (x *StartPuzzleReq) GetCharacterId() string {
+	if x != nil {
+		return x.CharacterId
+	}
+	return ""
+}
+
+func (x *StartPuzzleReq) GetCostumeId() string {
+	if x != nil {
+		return x.CostumeId
+	}
+	return ""
+}
+
+type OpenHandReq struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenHandReq) Reset() {
+	*x = OpenHandReq{}
+	mi := &file_doudizhu_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenHandReq) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenHandReq) ProtoMessage() {}
+
+func (x *OpenHandReq) ProtoReflect() protoreflect.Message {
+	mi := &file_doudizhu_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenHandReq.ProtoReflect.Descriptor instead.
+func (*OpenHandReq) Descriptor() ([]byte, []int) {
+	return file_doudizhu_proto_rawDescGZIP(), []int{4}
+}
+
+type OpenHandNotify struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TableId       uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
+	SeatIndex     int32                  `protobuf:"varint,2,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
+	Cards         []uint32               `protobuf:"varint,3,rep,packed,name=cards,proto3" json:"cards,omitempty"`
+	Multiplier    int32                  `protobuf:"varint,4,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenHandNotify) Reset() {
+	*x = OpenHandNotify{}
+	mi := &file_doudizhu_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenHandNotify) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenHandNotify) ProtoMessage() {}
+
+func (x *OpenHandNotify) ProtoReflect() protoreflect.Message {
+	mi := &file_doudizhu_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenHandNotify.ProtoReflect.Descriptor instead.
+func (*OpenHandNotify) Descriptor() ([]byte, []int) {
+	return file_doudizhu_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *OpenHandNotify) GetTableId() uint64 {
+	if x != nil {
+		return x.TableId
+	}
+	return 0
+}
+
+func (x *OpenHandNotify) GetSeatIndex() int32 {
+	if x != nil {
+		return x.SeatIndex
+	}
+	return 0
+}
+
+func (x *OpenHandNotify) GetCards() []uint32 {
+	if x != nil {
+		return x.Cards
+	}
+	return nil
+}
+
+func (x *OpenHandNotify) GetMultiplier() int32 {
+	if x != nil {
+		return x.Multiplier
+	}
+	return 0
+}
+
 type ReadyReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ready         bool                   `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
@@ -619,7 +834,7 @@ type ReadyReq struct {
 
 func (x *ReadyReq) Reset() {
 	*x = ReadyReq{}
-	mi := &file_doudizhu_proto_msgTypes[3]
+	mi := &file_doudizhu_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -631,7 +846,7 @@ func (x *ReadyReq) String() string {
 func (*ReadyReq) ProtoMessage() {}
 
 func (x *ReadyReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[3]
+	mi := &file_doudizhu_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -644,7 +859,7 @@ func (x *ReadyReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadyReq.ProtoReflect.Descriptor instead.
 func (*ReadyReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{3}
+	return file_doudizhu_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ReadyReq) GetReady() bool {
@@ -662,7 +877,7 @@ type LeaveTableReq struct {
 
 func (x *LeaveTableReq) Reset() {
 	*x = LeaveTableReq{}
-	mi := &file_doudizhu_proto_msgTypes[4]
+	mi := &file_doudizhu_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -674,7 +889,7 @@ func (x *LeaveTableReq) String() string {
 func (*LeaveTableReq) ProtoMessage() {}
 
 func (x *LeaveTableReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[4]
+	mi := &file_doudizhu_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -687,7 +902,7 @@ func (x *LeaveTableReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaveTableReq.ProtoReflect.Descriptor instead.
 func (*LeaveTableReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{4}
+	return file_doudizhu_proto_rawDescGZIP(), []int{7}
 }
 
 type ToggleTrusteeshipReq struct {
@@ -699,7 +914,7 @@ type ToggleTrusteeshipReq struct {
 
 func (x *ToggleTrusteeshipReq) Reset() {
 	*x = ToggleTrusteeshipReq{}
-	mi := &file_doudizhu_proto_msgTypes[5]
+	mi := &file_doudizhu_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -711,7 +926,7 @@ func (x *ToggleTrusteeshipReq) String() string {
 func (*ToggleTrusteeshipReq) ProtoMessage() {}
 
 func (x *ToggleTrusteeshipReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[5]
+	mi := &file_doudizhu_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -724,7 +939,7 @@ func (x *ToggleTrusteeshipReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToggleTrusteeshipReq.ProtoReflect.Descriptor instead.
 func (*ToggleTrusteeshipReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{5}
+	return file_doudizhu_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ToggleTrusteeshipReq) GetEnabled() bool {
@@ -734,8 +949,6 @@ func (x *ToggleTrusteeshipReq) GetEnabled() bool {
 	return false
 }
 
-// Explicitly request server-driven companion seats for open slots in a waiting table.
-// Default matchmaking and friend rooms wait for real human players unless this is sent.
 type FillBotsReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -744,7 +957,7 @@ type FillBotsReq struct {
 
 func (x *FillBotsReq) Reset() {
 	*x = FillBotsReq{}
-	mi := &file_doudizhu_proto_msgTypes[6]
+	mi := &file_doudizhu_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -756,7 +969,7 @@ func (x *FillBotsReq) String() string {
 func (*FillBotsReq) ProtoMessage() {}
 
 func (x *FillBotsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[6]
+	mi := &file_doudizhu_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -769,7 +982,7 @@ func (x *FillBotsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FillBotsReq.ProtoReflect.Descriptor instead.
 func (*FillBotsReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{6}
+	return file_doudizhu_proto_rawDescGZIP(), []int{9}
 }
 
 type UpdateCosmeticReq struct {
@@ -782,7 +995,7 @@ type UpdateCosmeticReq struct {
 
 func (x *UpdateCosmeticReq) Reset() {
 	*x = UpdateCosmeticReq{}
-	mi := &file_doudizhu_proto_msgTypes[7]
+	mi := &file_doudizhu_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -794,7 +1007,7 @@ func (x *UpdateCosmeticReq) String() string {
 func (*UpdateCosmeticReq) ProtoMessage() {}
 
 func (x *UpdateCosmeticReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[7]
+	mi := &file_doudizhu_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -807,7 +1020,7 @@ func (x *UpdateCosmeticReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateCosmeticReq.ProtoReflect.Descriptor instead.
 func (*UpdateCosmeticReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{7}
+	return file_doudizhu_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UpdateCosmeticReq) GetCharacterId() string {
@@ -827,7 +1040,7 @@ func (x *UpdateCosmeticReq) GetCostumeId() string {
 type ChatReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PresetId      int32                  `protobuf:"varint,1,opt,name=preset_id,json=presetId,proto3" json:"preset_id,omitempty"`
-	Expression    string                 `protobuf:"bytes,2,opt,name=expression,proto3" json:"expression,omitempty"` // calm/smile/laugh/thinking/surprise/smug/sad/angry
+	Expression    string                 `protobuf:"bytes,2,opt,name=expression,proto3" json:"expression,omitempty"`
 	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -835,7 +1048,7 @@ type ChatReq struct {
 
 func (x *ChatReq) Reset() {
 	*x = ChatReq{}
-	mi := &file_doudizhu_proto_msgTypes[8]
+	mi := &file_doudizhu_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -847,7 +1060,7 @@ func (x *ChatReq) String() string {
 func (*ChatReq) ProtoMessage() {}
 
 func (x *ChatReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[8]
+	mi := &file_doudizhu_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -860,7 +1073,7 @@ func (x *ChatReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatReq.ProtoReflect.Descriptor instead.
 func (*ChatReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{8}
+	return file_doudizhu_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ChatReq) GetPresetId() int32 {
@@ -900,7 +1113,7 @@ type ChatNotify struct {
 
 func (x *ChatNotify) Reset() {
 	*x = ChatNotify{}
-	mi := &file_doudizhu_proto_msgTypes[9]
+	mi := &file_doudizhu_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -912,7 +1125,7 @@ func (x *ChatNotify) String() string {
 func (*ChatNotify) ProtoMessage() {}
 
 func (x *ChatNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[9]
+	mi := &file_doudizhu_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -925,7 +1138,7 @@ func (x *ChatNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatNotify.ProtoReflect.Descriptor instead.
 func (*ChatNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{9}
+	return file_doudizhu_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ChatNotify) GetTableId() uint64 {
@@ -985,16 +1198,15 @@ func (x *ChatNotify) GetServerUnixMs() int64 {
 }
 
 type BidReq struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// 0 = pass (不叫), 1/2/3 = score bid (1分/2分/3分)
-	Score         int32 `protobuf:"varint,1,opt,name=score,proto3" json:"score,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Score         int32                  `protobuf:"varint,1,opt,name=score,proto3" json:"score,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BidReq) Reset() {
 	*x = BidReq{}
-	mi := &file_doudizhu_proto_msgTypes[10]
+	mi := &file_doudizhu_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1006,7 +1218,7 @@ func (x *BidReq) String() string {
 func (*BidReq) ProtoMessage() {}
 
 func (x *BidReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[10]
+	mi := &file_doudizhu_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1019,7 +1231,7 @@ func (x *BidReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BidReq.ProtoReflect.Descriptor instead.
 func (*BidReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{10}
+	return file_doudizhu_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *BidReq) GetScore() int32 {
@@ -1038,7 +1250,7 @@ type DoubleReq struct {
 
 func (x *DoubleReq) Reset() {
 	*x = DoubleReq{}
-	mi := &file_doudizhu_proto_msgTypes[11]
+	mi := &file_doudizhu_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1050,7 +1262,7 @@ func (x *DoubleReq) String() string {
 func (*DoubleReq) ProtoMessage() {}
 
 func (x *DoubleReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[11]
+	mi := &file_doudizhu_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1063,7 +1275,7 @@ func (x *DoubleReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoubleReq.ProtoReflect.Descriptor instead.
 func (*DoubleReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{11}
+	return file_doudizhu_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *DoubleReq) GetChoice() DoubleChoice {
@@ -1083,7 +1295,7 @@ type PlayCardsReq struct {
 
 func (x *PlayCardsReq) Reset() {
 	*x = PlayCardsReq{}
-	mi := &file_doudizhu_proto_msgTypes[12]
+	mi := &file_doudizhu_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1095,7 +1307,7 @@ func (x *PlayCardsReq) String() string {
 func (*PlayCardsReq) ProtoMessage() {}
 
 func (x *PlayCardsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[12]
+	mi := &file_doudizhu_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1108,7 +1320,7 @@ func (x *PlayCardsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayCardsReq.ProtoReflect.Descriptor instead.
 func (*PlayCardsReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{12}
+	return file_doudizhu_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PlayCardsReq) GetPass() bool {
@@ -1136,7 +1348,7 @@ type PlayCardsResp struct {
 
 func (x *PlayCardsResp) Reset() {
 	*x = PlayCardsResp{}
-	mi := &file_doudizhu_proto_msgTypes[13]
+	mi := &file_doudizhu_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1148,7 +1360,7 @@ func (x *PlayCardsResp) String() string {
 func (*PlayCardsResp) ProtoMessage() {}
 
 func (x *PlayCardsResp) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[13]
+	mi := &file_doudizhu_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1161,7 +1373,7 @@ func (x *PlayCardsResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayCardsResp.ProtoReflect.Descriptor instead.
 func (*PlayCardsResp) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{13}
+	return file_doudizhu_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PlayCardsResp) GetOk() bool {
@@ -1195,25 +1407,28 @@ type TableSnapshotNotify struct {
 	Phase              TablePhase             `protobuf:"varint,6,opt,name=phase,proto3,enum=doudizhu.TablePhase" json:"phase,omitempty"`
 	BaseScore          int64                  `protobuf:"varint,7,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
 	Multiplier         int32                  `protobuf:"varint,8,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
-	LandlordSeat       int32                  `protobuf:"varint,9,opt,name=landlord_seat,json=landlordSeat,proto3" json:"landlord_seat,omitempty"`             // -1 before landlord is confirmed
-	CurrentTurnSeat    int32                  `protobuf:"varint,10,opt,name=current_turn_seat,json=currentTurnSeat,proto3" json:"current_turn_seat,omitempty"` // -1 when waiting/doubling/settled
-	LastPlaySeat       int32                  `protobuf:"varint,11,opt,name=last_play_seat,json=lastPlaySeat,proto3" json:"last_play_seat,omitempty"`          // -1 when trick is open
+	LandlordSeat       int32                  `protobuf:"varint,9,opt,name=landlord_seat,json=landlordSeat,proto3" json:"landlord_seat,omitempty"`
+	CurrentTurnSeat    int32                  `protobuf:"varint,10,opt,name=current_turn_seat,json=currentTurnSeat,proto3" json:"current_turn_seat,omitempty"`
+	LastPlaySeat       int32                  `protobuf:"varint,11,opt,name=last_play_seat,json=lastPlaySeat,proto3" json:"last_play_seat,omitempty"`
 	LastPlayType       HandType               `protobuf:"varint,12,opt,name=last_play_type,json=lastPlayType,proto3,enum=doudizhu.HandType" json:"last_play_type,omitempty"`
 	LastPlayCards      []uint32               `protobuf:"varint,13,rep,packed,name=last_play_cards,json=lastPlayCards,proto3" json:"last_play_cards,omitempty"`
-	BottomCards        []uint32               `protobuf:"varint,14,rep,packed,name=bottom_cards,json=bottomCards,proto3" json:"bottom_cards,omitempty"` // revealed only after landlord is confirmed
+	BottomCards        []uint32               `protobuf:"varint,14,rep,packed,name=bottom_cards,json=bottomCards,proto3" json:"bottom_cards,omitempty"`
 	MySeat             int32                  `protobuf:"varint,15,opt,name=my_seat,json=mySeat,proto3" json:"my_seat,omitempty"`
-	MyHand             []uint32               `protobuf:"varint,16,rep,packed,name=my_hand,json=myHand,proto3" json:"my_hand,omitempty"` // private to receiver seat
+	MyHand             []uint32               `protobuf:"varint,16,rep,packed,name=my_hand,json=myHand,proto3" json:"my_hand,omitempty"`
 	Seats              []*SeatInfo            `protobuf:"bytes,17,rep,name=seats,proto3" json:"seats,omitempty"`
 	TurnDeadlineUnixMs int64                  `protobuf:"varint,18,opt,name=turn_deadline_unix_ms,json=turnDeadlineUnixMs,proto3" json:"turn_deadline_unix_ms,omitempty"`
 	ServerUnixMs       int64                  `protobuf:"varint,19,opt,name=server_unix_ms,json=serverUnixMs,proto3" json:"server_unix_ms,omitempty"`
-	PlayedCardsHistory []uint32               `protobuf:"varint,20,rep,packed,name=played_cards_history,json=playedCardsHistory,proto3" json:"played_cards_history,omitempty"` // for card counter (记牌器) & reconnect recovery
+	PlayedCardsHistory []uint32               `protobuf:"varint,20,rep,packed,name=played_cards_history,json=playedCardsHistory,proto3" json:"played_cards_history,omitempty"`
+	IsSpectator        bool                   `protobuf:"varint,21,opt,name=is_spectator,json=isSpectator,proto3" json:"is_spectator,omitempty"`
+	PuzzleId           string                 `protobuf:"bytes,22,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
+	SpectatorCount     int32                  `protobuf:"varint,23,opt,name=spectator_count,json=spectatorCount,proto3" json:"spectator_count,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
 
 func (x *TableSnapshotNotify) Reset() {
 	*x = TableSnapshotNotify{}
-	mi := &file_doudizhu_proto_msgTypes[14]
+	mi := &file_doudizhu_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1225,7 +1440,7 @@ func (x *TableSnapshotNotify) String() string {
 func (*TableSnapshotNotify) ProtoMessage() {}
 
 func (x *TableSnapshotNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[14]
+	mi := &file_doudizhu_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1238,7 +1453,7 @@ func (x *TableSnapshotNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableSnapshotNotify.ProtoReflect.Descriptor instead.
 func (*TableSnapshotNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{14}
+	return file_doudizhu_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TableSnapshotNotify) GetTableId() uint64 {
@@ -1381,6 +1596,27 @@ func (x *TableSnapshotNotify) GetPlayedCardsHistory() []uint32 {
 	return nil
 }
 
+func (x *TableSnapshotNotify) GetIsSpectator() bool {
+	if x != nil {
+		return x.IsSpectator
+	}
+	return false
+}
+
+func (x *TableSnapshotNotify) GetPuzzleId() string {
+	if x != nil {
+		return x.PuzzleId
+	}
+	return ""
+}
+
+func (x *TableSnapshotNotify) GetSpectatorCount() int32 {
+	if x != nil {
+		return x.SpectatorCount
+	}
+	return 0
+}
+
 type DealCardsNotify struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	TableId            uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
@@ -1396,7 +1632,7 @@ type DealCardsNotify struct {
 
 func (x *DealCardsNotify) Reset() {
 	*x = DealCardsNotify{}
-	mi := &file_doudizhu_proto_msgTypes[15]
+	mi := &file_doudizhu_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1408,7 +1644,7 @@ func (x *DealCardsNotify) String() string {
 func (*DealCardsNotify) ProtoMessage() {}
 
 func (x *DealCardsNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[15]
+	mi := &file_doudizhu_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1421,7 +1657,7 @@ func (x *DealCardsNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DealCardsNotify.ProtoReflect.Descriptor instead.
 func (*DealCardsNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{15}
+	return file_doudizhu_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DealCardsNotify) GetTableId() uint64 {
@@ -1492,7 +1728,7 @@ type BidNotify struct {
 
 func (x *BidNotify) Reset() {
 	*x = BidNotify{}
-	mi := &file_doudizhu_proto_msgTypes[16]
+	mi := &file_doudizhu_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1504,7 +1740,7 @@ func (x *BidNotify) String() string {
 func (*BidNotify) ProtoMessage() {}
 
 func (x *BidNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[16]
+	mi := &file_doudizhu_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1517,7 +1753,7 @@ func (x *BidNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BidNotify.ProtoReflect.Descriptor instead.
 func (*BidNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{16}
+	return file_doudizhu_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *BidNotify) GetTableId() uint64 {
@@ -1613,7 +1849,7 @@ type DoubleNotify struct {
 
 func (x *DoubleNotify) Reset() {
 	*x = DoubleNotify{}
-	mi := &file_doudizhu_proto_msgTypes[17]
+	mi := &file_doudizhu_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1625,7 +1861,7 @@ func (x *DoubleNotify) String() string {
 func (*DoubleNotify) ProtoMessage() {}
 
 func (x *DoubleNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[17]
+	mi := &file_doudizhu_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1638,7 +1874,7 @@ func (x *DoubleNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoubleNotify.ProtoReflect.Descriptor instead.
 func (*DoubleNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{17}
+	return file_doudizhu_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DoubleNotify) GetTableId() uint64 {
@@ -1715,7 +1951,7 @@ type PlayCardsNotify struct {
 
 func (x *PlayCardsNotify) Reset() {
 	*x = PlayCardsNotify{}
-	mi := &file_doudizhu_proto_msgTypes[18]
+	mi := &file_doudizhu_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1727,7 +1963,7 @@ func (x *PlayCardsNotify) String() string {
 func (*PlayCardsNotify) ProtoMessage() {}
 
 func (x *PlayCardsNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[18]
+	mi := &file_doudizhu_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1740,7 +1976,7 @@ func (x *PlayCardsNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayCardsNotify.ProtoReflect.Descriptor instead.
 func (*PlayCardsNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{18}
+	return file_doudizhu_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PlayCardsNotify) GetTableId() uint64 {
@@ -1829,7 +2065,7 @@ type SeatSettleResult struct {
 
 func (x *SeatSettleResult) Reset() {
 	*x = SeatSettleResult{}
-	mi := &file_doudizhu_proto_msgTypes[19]
+	mi := &file_doudizhu_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1841,7 +2077,7 @@ func (x *SeatSettleResult) String() string {
 func (*SeatSettleResult) ProtoMessage() {}
 
 func (x *SeatSettleResult) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[19]
+	mi := &file_doudizhu_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1854,7 +2090,7 @@ func (x *SeatSettleResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeatSettleResult.ProtoReflect.Descriptor instead.
 func (*SeatSettleResult) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{19}
+	return file_doudizhu_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SeatSettleResult) GetSeatIndex() int32 {
@@ -1914,24 +2150,26 @@ func (x *SeatSettleResult) GetRemainingCards() []uint32 {
 }
 
 type RoundSettleNotify struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	TableId         uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
-	RoundNo         uint32                 `protobuf:"varint,2,opt,name=round_no,json=roundNo,proto3" json:"round_no,omitempty"`
-	LandlordWon     bool                   `protobuf:"varint,3,opt,name=landlord_won,json=landlordWon,proto3" json:"landlord_won,omitempty"`
-	Spring          bool                   `protobuf:"varint,4,opt,name=spring,proto3" json:"spring,omitempty"`
-	AntiSpring      bool                   `protobuf:"varint,5,opt,name=anti_spring,json=antiSpring,proto3" json:"anti_spring,omitempty"`
-	BombCount       int32                  `protobuf:"varint,6,opt,name=bomb_count,json=bombCount,proto3" json:"bomb_count,omitempty"`
-	RocketCount     int32                  `protobuf:"varint,7,opt,name=rocket_count,json=rocketCount,proto3" json:"rocket_count,omitempty"`
-	BaseScore       int64                  `protobuf:"varint,8,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
-	FinalMultiplier int32                  `protobuf:"varint,9,opt,name=final_multiplier,json=finalMultiplier,proto3" json:"final_multiplier,omitempty"`
-	Results         []*SeatSettleResult    `protobuf:"bytes,10,rep,name=results,proto3" json:"results,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	TableId          uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
+	RoundNo          uint32                 `protobuf:"varint,2,opt,name=round_no,json=roundNo,proto3" json:"round_no,omitempty"`
+	LandlordWon      bool                   `protobuf:"varint,3,opt,name=landlord_won,json=landlordWon,proto3" json:"landlord_won,omitempty"`
+	Spring           bool                   `protobuf:"varint,4,opt,name=spring,proto3" json:"spring,omitempty"`
+	AntiSpring       bool                   `protobuf:"varint,5,opt,name=anti_spring,json=antiSpring,proto3" json:"anti_spring,omitempty"`
+	BombCount        int32                  `protobuf:"varint,6,opt,name=bomb_count,json=bombCount,proto3" json:"bomb_count,omitempty"`
+	RocketCount      int32                  `protobuf:"varint,7,opt,name=rocket_count,json=rocketCount,proto3" json:"rocket_count,omitempty"`
+	BaseScore        int64                  `protobuf:"varint,8,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
+	FinalMultiplier  int32                  `protobuf:"varint,9,opt,name=final_multiplier,json=finalMultiplier,proto3" json:"final_multiplier,omitempty"`
+	Results          []*SeatSettleResult    `protobuf:"bytes,10,rep,name=results,proto3" json:"results,omitempty"`
+	PuzzleId         string                 `protobuf:"bytes,11,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
+	PuzzleBonusBeans int64                  `protobuf:"varint,12,opt,name=puzzle_bonus_beans,json=puzzleBonusBeans,proto3" json:"puzzle_bonus_beans,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RoundSettleNotify) Reset() {
 	*x = RoundSettleNotify{}
-	mi := &file_doudizhu_proto_msgTypes[20]
+	mi := &file_doudizhu_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1943,7 +2181,7 @@ func (x *RoundSettleNotify) String() string {
 func (*RoundSettleNotify) ProtoMessage() {}
 
 func (x *RoundSettleNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[20]
+	mi := &file_doudizhu_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1956,7 +2194,7 @@ func (x *RoundSettleNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoundSettleNotify.ProtoReflect.Descriptor instead.
 func (*RoundSettleNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{20}
+	return file_doudizhu_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RoundSettleNotify) GetTableId() uint64 {
@@ -2029,6 +2267,20 @@ func (x *RoundSettleNotify) GetResults() []*SeatSettleResult {
 	return nil
 }
 
+func (x *RoundSettleNotify) GetPuzzleId() string {
+	if x != nil {
+		return x.PuzzleId
+	}
+	return ""
+}
+
+func (x *RoundSettleNotify) GetPuzzleBonusBeans() int64 {
+	if x != nil {
+		return x.PuzzleBonusBeans
+	}
+	return 0
+}
+
 type PingReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ClientUnixMs  int64                  `protobuf:"varint,1,opt,name=client_unix_ms,json=clientUnixMs,proto3" json:"client_unix_ms,omitempty"`
@@ -2038,7 +2290,7 @@ type PingReq struct {
 
 func (x *PingReq) Reset() {
 	*x = PingReq{}
-	mi := &file_doudizhu_proto_msgTypes[21]
+	mi := &file_doudizhu_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2050,7 +2302,7 @@ func (x *PingReq) String() string {
 func (*PingReq) ProtoMessage() {}
 
 func (x *PingReq) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[21]
+	mi := &file_doudizhu_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2063,7 +2315,7 @@ func (x *PingReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingReq.ProtoReflect.Descriptor instead.
 func (*PingReq) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{21}
+	return file_doudizhu_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *PingReq) GetClientUnixMs() int64 {
@@ -2083,7 +2335,7 @@ type PongResp struct {
 
 func (x *PongResp) Reset() {
 	*x = PongResp{}
-	mi := &file_doudizhu_proto_msgTypes[22]
+	mi := &file_doudizhu_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2095,7 +2347,7 @@ func (x *PongResp) String() string {
 func (*PongResp) ProtoMessage() {}
 
 func (x *PongResp) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[22]
+	mi := &file_doudizhu_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2108,7 +2360,7 @@ func (x *PongResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PongResp.ProtoReflect.Descriptor instead.
 func (*PongResp) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{22}
+	return file_doudizhu_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *PongResp) GetClientUnixMs() int64 {
@@ -2135,7 +2387,7 @@ type ErrorNotify struct {
 
 func (x *ErrorNotify) Reset() {
 	*x = ErrorNotify{}
-	mi := &file_doudizhu_proto_msgTypes[23]
+	mi := &file_doudizhu_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2147,7 +2399,7 @@ func (x *ErrorNotify) String() string {
 func (*ErrorNotify) ProtoMessage() {}
 
 func (x *ErrorNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_doudizhu_proto_msgTypes[23]
+	mi := &file_doudizhu_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2160,7 +2412,7 @@ func (x *ErrorNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorNotify.ProtoReflect.Descriptor instead.
 func (*ErrorNotify) Descriptor() ([]byte, []int) {
-	return file_doudizhu_proto_rawDescGZIP(), []int{23}
+	return file_doudizhu_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ErrorNotify) GetCode() int32 {
@@ -2181,7 +2433,7 @@ var File_doudizhu_proto protoreflect.FileDescriptor
 
 const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
-	"\x0edoudizhu.proto\x12\bdoudizhu\"\xb4\x04\n" +
+	"\x0edoudizhu.proto\x12\bdoudizhu\"\xf9\x04\n" +
 	"\bSeatInfo\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -2204,7 +2456,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\fdouble_acted\x18\x0e \x01(\bR\vdoubleActed\x12*\n" +
 	"\x11last_action_cards\x18\x0f \x03(\rR\x0flastActionCards\x12(\n" +
 	"\x10last_action_pass\x18\x10 \x01(\bR\x0elastActionPass\x12\x15\n" +
-	"\x06is_bot\x18\x11 \x01(\bR\x05isBot\"\xf3\x01\n" +
+	"\x06is_bot\x18\x11 \x01(\bR\x05isBot\x12\x1b\n" +
+	"\topen_hand\x18\x12 \x01(\bR\bopenHand\x12&\n" +
+	"\x0fopen_hand_cards\x18\x13 \x03(\rR\ropenHandCards\"\x96\x02\n" +
 	"\rEnterTableReq\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12\x1b\n" +
@@ -2214,14 +2468,32 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
 	"costume_id\x18\x06 \x01(\tR\tcostumeId\x12\x16\n" +
 	"\x06ticket\x18\a \x01(\tR\x06ticket\x12\x17\n" +
-	"\atier_id\x18\b \x01(\rR\x06tierId\"\xae\x01\n" +
+	"\atier_id\x18\b \x01(\rR\x06tierId\x12!\n" +
+	"\fis_spectator\x18\t \x01(\bR\visSpectator\"\xd1\x01\n" +
 	"\x0eEnterTableResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x17\n" +
 	"\aerr_msg\x18\x02 \x01(\tR\x06errMsg\x12\x19\n" +
 	"\btable_id\x18\x03 \x01(\x04R\atableId\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x04 \x01(\x05R\tseatIndex\x129\n" +
-	"\bsnapshot\x18\x05 \x01(\v2\x1d.doudizhu.TableSnapshotNotifyR\bsnapshot\" \n" +
+	"\bsnapshot\x18\x05 \x01(\v2\x1d.doudizhu.TableSnapshotNotifyR\bsnapshot\x12!\n" +
+	"\fis_spectator\x18\x06 \x01(\bR\visSpectator\"\xa8\x01\n" +
+	"\x0eStartPuzzleReq\x12\x1b\n" +
+	"\tpuzzle_id\x18\x01 \x01(\tR\bpuzzleId\x12\x1b\n" +
+	"\tplayer_id\x18\x02 \x01(\x04R\bplayerId\x12\x1a\n" +
+	"\bnickname\x18\x03 \x01(\tR\bnickname\x12!\n" +
+	"\fcharacter_id\x18\x04 \x01(\tR\vcharacterId\x12\x1d\n" +
+	"\n" +
+	"costume_id\x18\x05 \x01(\tR\tcostumeId\"\r\n" +
+	"\vOpenHandReq\"\x80\x01\n" +
+	"\x0eOpenHandNotify\x12\x19\n" +
+	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1d\n" +
+	"\n" +
+	"seat_index\x18\x02 \x01(\x05R\tseatIndex\x12\x14\n" +
+	"\x05cards\x18\x03 \x03(\rR\x05cards\x12\x1e\n" +
+	"\n" +
+	"multiplier\x18\x04 \x01(\x05R\n" +
+	"multiplier\" \n" +
 	"\bReadyReq\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\bR\x05ready\"\x0f\n" +
 	"\rLeaveTableReq\"0\n" +
@@ -2261,7 +2533,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\rPlayCardsResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x17\n" +
 	"\aerr_msg\x18\x02 \x01(\tR\x06errMsg\x12/\n" +
-	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xf7\x05\n" +
+	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xe0\x06\n" +
 	"\x13TableSnapshotNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12&\n" +
@@ -2286,7 +2558,10 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x05seats\x18\x11 \x03(\v2\x12.doudizhu.SeatInfoR\x05seats\x121\n" +
 	"\x15turn_deadline_unix_ms\x18\x12 \x01(\x03R\x12turnDeadlineUnixMs\x12$\n" +
 	"\x0eserver_unix_ms\x18\x13 \x01(\x03R\fserverUnixMs\x120\n" +
-	"\x14played_cards_history\x18\x14 \x03(\rR\x12playedCardsHistory\"\xf1\x01\n" +
+	"\x14played_cards_history\x18\x14 \x03(\rR\x12playedCardsHistory\x12!\n" +
+	"\fis_spectator\x18\x15 \x01(\bR\visSpectator\x12\x1b\n" +
+	"\tpuzzle_id\x18\x16 \x01(\tR\bpuzzleId\x12'\n" +
+	"\x0fspectator_count\x18\x17 \x01(\x05R\x0espectatorCount\"\xf1\x01\n" +
 	"\x0fDealCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12\x17\n" +
@@ -2353,7 +2628,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"deltaBeans\x12\x1f\n" +
 	"\vfinal_beans\x18\a \x01(\x03R\n" +
 	"finalBeans\x12'\n" +
-	"\x0fremaining_cards\x18\b \x03(\rR\x0eremainingCards\"\xe7\x02\n" +
+	"\x0fremaining_cards\x18\b \x03(\rR\x0eremainingCards\"\xb2\x03\n" +
 	"\x11RoundSettleNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12!\n" +
@@ -2368,7 +2643,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"base_score\x18\b \x01(\x03R\tbaseScore\x12)\n" +
 	"\x10final_multiplier\x18\t \x01(\x05R\x0ffinalMultiplier\x124\n" +
 	"\aresults\x18\n" +
-	" \x03(\v2\x1a.doudizhu.SeatSettleResultR\aresults\"/\n" +
+	" \x03(\v2\x1a.doudizhu.SeatSettleResultR\aresults\x12\x1b\n" +
+	"\tpuzzle_id\x18\v \x01(\tR\bpuzzleId\x12,\n" +
+	"\x12puzzle_bonus_beans\x18\f \x01(\x03R\x10puzzleBonusBeans\"/\n" +
 	"\aPingReq\x12$\n" +
 	"\x0eclient_unix_ms\x18\x01 \x01(\x03R\fclientUnixMs\"V\n" +
 	"\bPongResp\x12$\n" +
@@ -2376,11 +2653,12 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x0eserver_unix_ms\x18\x02 \x01(\x03R\fserverUnixMs\";\n" +
 	"\vErrorNotify\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage*M\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage*c\n" +
 	"\bRoomMode\x12\x15\n" +
 	"\x11ROOM_MODE_CLASSIC\x10\x00\x12\x14\n" +
 	"\x10ROOM_MODE_RANKED\x10\x01\x12\x14\n" +
-	"\x10ROOM_MODE_FRIEND\x10\x02*l\n" +
+	"\x10ROOM_MODE_FRIEND\x10\x02\x12\x14\n" +
+	"\x10ROOM_MODE_PUZZLE\x10\x03*l\n" +
 	"\n" +
 	"TablePhase\x12\x11\n" +
 	"\rPHASE_WAITING\x10\x00\x12\x11\n" +
@@ -2424,7 +2702,7 @@ func file_doudizhu_proto_rawDescGZIP() []byte {
 }
 
 var file_doudizhu_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_doudizhu_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_doudizhu_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_doudizhu_proto_goTypes = []any{
 	(RoomMode)(0),                // 0: doudizhu.RoomMode
 	(TablePhase)(0),              // 1: doudizhu.TablePhase
@@ -2433,31 +2711,34 @@ var file_doudizhu_proto_goTypes = []any{
 	(*SeatInfo)(nil),             // 4: doudizhu.SeatInfo
 	(*EnterTableReq)(nil),        // 5: doudizhu.EnterTableReq
 	(*EnterTableResp)(nil),       // 6: doudizhu.EnterTableResp
-	(*ReadyReq)(nil),             // 7: doudizhu.ReadyReq
-	(*LeaveTableReq)(nil),        // 8: doudizhu.LeaveTableReq
-	(*ToggleTrusteeshipReq)(nil), // 9: doudizhu.ToggleTrusteeshipReq
-	(*FillBotsReq)(nil),          // 10: doudizhu.FillBotsReq
-	(*UpdateCosmeticReq)(nil),    // 11: doudizhu.UpdateCosmeticReq
-	(*ChatReq)(nil),              // 12: doudizhu.ChatReq
-	(*ChatNotify)(nil),           // 13: doudizhu.ChatNotify
-	(*BidReq)(nil),               // 14: doudizhu.BidReq
-	(*DoubleReq)(nil),            // 15: doudizhu.DoubleReq
-	(*PlayCardsReq)(nil),         // 16: doudizhu.PlayCardsReq
-	(*PlayCardsResp)(nil),        // 17: doudizhu.PlayCardsResp
-	(*TableSnapshotNotify)(nil),  // 18: doudizhu.TableSnapshotNotify
-	(*DealCardsNotify)(nil),      // 19: doudizhu.DealCardsNotify
-	(*BidNotify)(nil),            // 20: doudizhu.BidNotify
-	(*DoubleNotify)(nil),         // 21: doudizhu.DoubleNotify
-	(*PlayCardsNotify)(nil),      // 22: doudizhu.PlayCardsNotify
-	(*SeatSettleResult)(nil),     // 23: doudizhu.SeatSettleResult
-	(*RoundSettleNotify)(nil),    // 24: doudizhu.RoundSettleNotify
-	(*PingReq)(nil),              // 25: doudizhu.PingReq
-	(*PongResp)(nil),             // 26: doudizhu.PongResp
-	(*ErrorNotify)(nil),          // 27: doudizhu.ErrorNotify
+	(*StartPuzzleReq)(nil),       // 7: doudizhu.StartPuzzleReq
+	(*OpenHandReq)(nil),          // 8: doudizhu.OpenHandReq
+	(*OpenHandNotify)(nil),       // 9: doudizhu.OpenHandNotify
+	(*ReadyReq)(nil),             // 10: doudizhu.ReadyReq
+	(*LeaveTableReq)(nil),        // 11: doudizhu.LeaveTableReq
+	(*ToggleTrusteeshipReq)(nil), // 12: doudizhu.ToggleTrusteeshipReq
+	(*FillBotsReq)(nil),          // 13: doudizhu.FillBotsReq
+	(*UpdateCosmeticReq)(nil),    // 14: doudizhu.UpdateCosmeticReq
+	(*ChatReq)(nil),              // 15: doudizhu.ChatReq
+	(*ChatNotify)(nil),           // 16: doudizhu.ChatNotify
+	(*BidReq)(nil),               // 17: doudizhu.BidReq
+	(*DoubleReq)(nil),            // 18: doudizhu.DoubleReq
+	(*PlayCardsReq)(nil),         // 19: doudizhu.PlayCardsReq
+	(*PlayCardsResp)(nil),        // 20: doudizhu.PlayCardsResp
+	(*TableSnapshotNotify)(nil),  // 21: doudizhu.TableSnapshotNotify
+	(*DealCardsNotify)(nil),      // 22: doudizhu.DealCardsNotify
+	(*BidNotify)(nil),            // 23: doudizhu.BidNotify
+	(*DoubleNotify)(nil),         // 24: doudizhu.DoubleNotify
+	(*PlayCardsNotify)(nil),      // 25: doudizhu.PlayCardsNotify
+	(*SeatSettleResult)(nil),     // 26: doudizhu.SeatSettleResult
+	(*RoundSettleNotify)(nil),    // 27: doudizhu.RoundSettleNotify
+	(*PingReq)(nil),              // 28: doudizhu.PingReq
+	(*PongResp)(nil),             // 29: doudizhu.PongResp
+	(*ErrorNotify)(nil),          // 30: doudizhu.ErrorNotify
 }
 var file_doudizhu_proto_depIdxs = []int32{
 	2,  // 0: doudizhu.SeatInfo.double_choice:type_name -> doudizhu.DoubleChoice
-	18, // 1: doudizhu.EnterTableResp.snapshot:type_name -> doudizhu.TableSnapshotNotify
+	21, // 1: doudizhu.EnterTableResp.snapshot:type_name -> doudizhu.TableSnapshotNotify
 	2,  // 2: doudizhu.DoubleReq.choice:type_name -> doudizhu.DoubleChoice
 	3,  // 3: doudizhu.PlayCardsResp.hand_type:type_name -> doudizhu.HandType
 	0,  // 4: doudizhu.TableSnapshotNotify.mode:type_name -> doudizhu.RoomMode
@@ -2468,7 +2749,7 @@ var file_doudizhu_proto_depIdxs = []int32{
 	2,  // 9: doudizhu.DoubleNotify.choice:type_name -> doudizhu.DoubleChoice
 	1,  // 10: doudizhu.DoubleNotify.phase:type_name -> doudizhu.TablePhase
 	3,  // 11: doudizhu.PlayCardsNotify.hand_type:type_name -> doudizhu.HandType
-	23, // 12: doudizhu.RoundSettleNotify.results:type_name -> doudizhu.SeatSettleResult
+	26, // 12: doudizhu.RoundSettleNotify.results:type_name -> doudizhu.SeatSettleResult
 	13, // [13:13] is the sub-list for method output_type
 	13, // [13:13] is the sub-list for method input_type
 	13, // [13:13] is the sub-list for extension type_name
@@ -2487,7 +2768,7 @@ func file_doudizhu_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_doudizhu_proto_rawDesc), len(file_doudizhu_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   24,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
