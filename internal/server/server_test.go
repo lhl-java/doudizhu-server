@@ -16,6 +16,7 @@ import (
 	"doudizhu_server/internal/codec"
 	"doudizhu_server/internal/platform"
 	"doudizhu_server/internal/rules"
+	"doudizhu_server/internal/table"
 	"doudizhu_server/pb"
 
 	"google.golang.org/protobuf/proto"
@@ -374,3 +375,117 @@ func TestCrossPlatform3PlayerFullRoundAndReconnect(t *testing.T) {
 		t.Fatalf("zero-sum settlement violated: sumDelta=%d results=%+v", sumDelta, settled.GetResults())
 	}
 }
+
+// TestFriendRoomChatAndTimeoutTrusteeship verifies 6-digit friend room creation,
+// quick chat/expression broadcast, and server-side turn timeout + trusteeship ticking
+// a full round to settlement automatically.
+func TestFriendRoomChatAndTimeoutTrusteeship(t *testing.T) {
+	bridge := platform.NewMemoryBridge(5000, "friend-secret")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 20 * time.Millisecond,
+	}, bridge)
+	srv.Manager().SetDeterministicSeed(99)
+	srv.Manager().SetTimingConfig(table.TimingConfig{
+		BidTimeout:       60 * time.Millisecond,
+		DoubleTimeout:    60 * time.Millisecond,
+		PlayTimeout:      60 * time.Millisecond,
+		TrusteeshipDelay: 15 * time.Millisecond,
+		BotThinkDelay:    15 * time.Millisecond,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	// Create 6-digit friend room
+	createBody, _ := json.Marshal(map[string]any{"player_id": uint64(2001), "base_score": 200})
+	resp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/friend/create", "application/json", bytes.NewReader(createBody))
+	if err != nil {
+		t.Fatalf("friend create: %v", err)
+	}
+	var created struct {
+		Ok       bool   `json:"ok"`
+		TableID  uint64 `json:"table_id"`
+		RoomCode string `json:"room_code"`
+		Ticket   string `json:"ticket"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	_ = resp.Body.Close()
+	if !created.Ok || len(created.RoomCode) != 6 {
+		t.Fatalf("invalid friend create: %+v", created)
+	}
+
+	// Join friend room as host via WebSocket, send chat & fill companion bots for quick verification
+	ws := dialWS(t, srv.WSAddr())
+	defer ws.Close()
+	if err := ws.Send(&pb.EnterTableReq{
+		TableId:     created.TableID,
+		RoomCode:    created.RoomCode,
+		PlayerId:    2001,
+		Nickname:    "清风道长",
+		CharacterId: "daotong",
+		CostumeId:   "daotong_moon",
+		Ticket:      created.Ticket,
+	}); err != nil {
+		t.Fatalf("enter friend: %v", err)
+	}
+	ef := readUntil(t, ws, "doudizhu.EnterTableResp")
+	var er pb.EnterTableResp
+	_ = proto.Unmarshal(ef.Payload, &er)
+	if !er.GetOk() {
+		t.Fatalf("enter friend failed: %+v", &er)
+	}
+
+	// Verify quick chat & expression broadcast
+	if err := ws.Send(&pb.ChatReq{PresetId: 1, Expression: "smile", Text: "三位道友，一桌好牌！"}); err != nil {
+		t.Fatalf("send chat: %v", err)
+	}
+	cf := readUntil(t, ws, "doudizhu.ChatNotify")
+	var cn pb.ChatNotify
+	_ = proto.Unmarshal(cf.Payload, &cn)
+	if cn.GetExpression() != "smile" || cn.GetText() != "三位道友，一桌好牌！" {
+		t.Fatalf("unexpected chat notify: %+v", &cn)
+	}
+
+	// Fill remaining 2 seats with server-driven companion seats and let timeout/trusteeship finish the round
+	if err := ws.Send(&pb.FillBotsReq{}); err != nil {
+		t.Fatalf("fill bots: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	var settled *pb.RoundSettleNotify
+	for time.Now().Before(deadline) {
+		f, err := ws.ReadFrame(time.Until(deadline))
+		if err != nil {
+			t.Fatalf("waiting for auto-ticked RoundSettleNotify: %v", err)
+		}
+		if f.TypeName == "doudizhu.RoundSettleNotify" {
+			var sn pb.RoundSettleNotify
+			_ = proto.Unmarshal(f.Payload, &sn)
+			settled = &sn
+			break
+		}
+	}
+	if settled == nil || len(settled.GetResults()) != 3 {
+		t.Fatalf("expected auto-ticked settlement with 3 results, got %+v", settled)
+	}
+
+	// Verify HTTP profile & leaderboard endpoints reflect the played game
+	pResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/profile?player_id=2001")
+	if err != nil {
+		t.Fatalf("profile http: %v", err)
+	}
+	var prof struct {
+		Ok      bool              `json:"ok"`
+		Profile table.PlayerStats `json:"profile"`
+	}
+	_ = json.NewDecoder(pResp.Body).Decode(&prof)
+	_ = pResp.Body.Close()
+	if !prof.Ok || prof.Profile.Games < 1 {
+		t.Fatalf("expected profile games >= 1, got %+v", prof)
+	}
+}
+

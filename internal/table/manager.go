@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sort"
 	"sync"
 	"time"
 
@@ -19,6 +20,24 @@ import (
 // ClientSink receives outgoing protobuf notifications for a connected player.
 type ClientSink interface {
 	Send(msg proto.Message) error
+}
+
+type TimingConfig struct {
+	BidTimeout       time.Duration
+	DoubleTimeout    time.Duration
+	PlayTimeout      time.Duration
+	TrusteeshipDelay time.Duration
+	BotThinkDelay    time.Duration
+}
+
+func DefaultTimingConfig() TimingConfig {
+	return TimingConfig{
+		BidTimeout:       15 * time.Second,
+		DoubleTimeout:    10 * time.Second,
+		PlayTimeout:      25 * time.Second,
+		TrusteeshipDelay: 900 * time.Millisecond,
+		BotThinkDelay:    700 * time.Millisecond,
+	}
 }
 
 type TierConfig struct {
@@ -37,6 +56,16 @@ func DefaultTiers() []TierConfig {
 	}
 }
 
+type PlayerStats struct {
+	PlayerID    uint64 `json:"player_id"`
+	Nickname    string `json:"nickname"`
+	CharacterID string `json:"character_id"`
+	CostumeID   string `json:"costume_id"`
+	Beans       int64  `json:"beans"`
+	Games       int    `json:"games"`
+	Wins        int    `json:"wins"`
+}
+
 type Seat struct {
 	Index           int32
 	PlayerID        uint64
@@ -47,6 +76,7 @@ type Seat struct {
 	Ready           bool
 	Online          bool
 	Trusteeship     bool
+	IsBot           bool
 	Hand            []uint32
 	BidScore        int32
 	DoubleChoice    pb.DoubleChoice
@@ -76,25 +106,32 @@ type Table struct {
 	LastPlaySeat    int32
 	LastPlayEval    rules.Evaluation
 	LastPlayCards   []uint32
+	PlayedHistory   []uint32
 	PassStreak      int
 	BottomCards     []uint32
 	BombCount       int32
 	RocketCount     int32
+	TurnStartedAt   time.Time
 	TurnDeadlineMs  int64
 	DeckSeed        int64
 	Seats           [3]*Seat
+	timing          TimingConfig
 	bridge          platform.Bridge
+	onRoundSettled  func(results []*pb.SeatSettleResult)
 }
 
 type Manager struct {
 	mu           sync.Mutex
 	nextTableID  uint64
+	nextBotID    uint64
 	tables       map[uint64]*Table
 	byRoomCode   map[string]uint64
 	playerTable  map[uint64]uint64
+	profiles     map[uint64]*PlayerStats
 	tiers        map[uint32]TierConfig
+	timing       TimingConfig
 	bridge       platform.Bridge
-	deckSeedNext int64 // 0 => crypto/rand; non-zero => deterministic seed for tests
+	deckSeedNext int64
 }
 
 func NewManager(bridge platform.Bridge) *Manager {
@@ -104,15 +141,28 @@ func NewManager(bridge platform.Bridge) *Manager {
 	}
 	return &Manager{
 		nextTableID: 10001,
+		nextBotID:   900001,
 		tables:      make(map[uint64]*Table),
 		byRoomCode:  make(map[string]uint64),
 		playerTable: make(map[uint64]uint64),
+		profiles:    make(map[uint64]*PlayerStats),
 		tiers:       tiers,
+		timing:      DefaultTimingConfig(),
 		bridge:      bridge,
 	}
 }
 
-// SetDeterministicSeed forces predictable shuffles for automated tests.
+func (m *Manager) SetTimingConfig(cfg TimingConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.timing = cfg
+	for _, tbl := range m.tables {
+		tbl.mu.Lock()
+		tbl.timing = cfg
+		tbl.mu.Unlock()
+	}
+}
+
 func (m *Manager) SetDeterministicSeed(seed int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -121,6 +171,48 @@ func (m *Manager) SetDeterministicSeed(seed int64) {
 
 func (m *Manager) ListTiers() []TierConfig {
 	return DefaultTiers()
+}
+
+func (m *Manager) GetProfile(ctx context.Context, playerID uint64) PlayerStats {
+	beans, _ := m.bridge.LoadBeans(ctx, playerID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[playerID]
+	if !ok {
+		p = &PlayerStats{
+			PlayerID:    playerID,
+			Nickname:    fmt.Sprintf("道友%d", playerID%10000),
+			CharacterID: "daotong",
+			CostumeID:   "daotong_base",
+			Beans:       beans,
+		}
+		m.profiles[playerID] = p
+	} else {
+		p.Beans = beans
+	}
+	return *p
+}
+
+func (m *Manager) Leaderboard(limit int) []PlayerStats {
+	if limit <= 0 {
+		limit = 20
+	}
+	m.mu.Lock()
+	out := make([]PlayerStats, 0, len(m.profiles))
+	for _, p := range m.profiles {
+		out = append(out, *p)
+	}
+	m.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Beans != out[j].Beans {
+			return out[i].Beans > out[j].Beans
+		}
+		return out[i].Wins > out[j].Wins
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 type RoomSummary struct {
@@ -159,8 +251,20 @@ func (m *Manager) ListActiveTables() []RoomSummary {
 	return out
 }
 
-// MatchOrCreateClassic finds an open classic/ranked waiting table (or the player's
-// existing active table for reconnect) and returns its tableID + HMAC ticket.
+// TickAll drives turn timeouts, trusteeship auto-play, and companion bot actions across all tables.
+func (m *Manager) TickAll(ctx context.Context, now time.Time) {
+	m.mu.Lock()
+	tables := make([]*Table, 0, len(m.tables))
+	for _, tbl := range m.tables {
+		tables = append(tables, tbl)
+	}
+	m.mu.Unlock()
+
+	for _, tbl := range tables {
+		tbl.tick(ctx, now)
+	}
+}
+
 func (m *Manager) MatchOrCreateClassic(playerID uint64, tierID uint32) (uint64, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -197,7 +301,6 @@ func (m *Manager) MatchOrCreateClassic(playerID uint64, tierID uint32) (uint64, 
 	return tbl.ID, m.bridge.IssueTicket(playerID, tbl.ID, 15*time.Minute), nil
 }
 
-// CreateFriendRoom allocates a private 3-player table with a 6-digit room code.
 func (m *Manager) CreateFriendRoom(playerID uint64, baseScore int64) (uint64, string, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -211,7 +314,6 @@ func (m *Manager) CreateFriendRoom(playerID uint64, baseScore int64) (uint64, st
 	return tbl.ID, code, ticket, nil
 }
 
-// LookupFriendRoom resolves a 6-digit room code and issues an entry ticket.
 func (m *Manager) LookupFriendRoom(playerID uint64, roomCode string) (uint64, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -242,13 +344,37 @@ func (m *Manager) newTableLocked(mode pb.RoomMode, tierID uint32, baseScore int6
 		LastPlaySeat:    -1,
 		HighestBidSeat:  -1,
 		DeckSeed:        seed,
+		timing:          m.timing,
 		bridge:          m.bridge,
+		onRoundSettled:  m.recordSettlementStats,
 	}
 	m.tables[id] = tbl
 	if roomCode != "" {
 		m.byRoomCode[roomCode] = id
 	}
 	return tbl
+}
+
+func (m *Manager) recordSettlementStats(results []*pb.SeatSettleResult) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range results {
+		p, ok := m.profiles[r.GetPlayerId()]
+		if !ok {
+			p = &PlayerStats{
+				PlayerID:    r.GetPlayerId(),
+				Nickname:    r.GetNickname(),
+				CharacterID: "daotong",
+				CostumeID:   "daotong_base",
+			}
+			m.profiles[r.GetPlayerId()] = p
+		}
+		p.Beans = r.GetFinalBeans()
+		p.Games++
+		if r.GetIsWinner() {
+			p.Wins++
+		}
+	}
 }
 
 func (m *Manager) allocateRoomCodeLocked() string {
@@ -281,7 +407,6 @@ func (m *Manager) EnterTable(ctx context.Context, req *pb.EnterTableReq, sink Cl
 	} else if id, ok := m.playerTable[req.GetPlayerId()]; ok {
 		tbl = m.tables[id]
 	} else {
-		// Quick auto-assign into open classic table
 		tierID := req.GetTierId()
 		if tierID == 0 {
 			tierID = 1
@@ -321,15 +446,21 @@ func (m *Manager) EnterTable(ctx context.Context, req *pb.EnterTableReq, sink Cl
 	}
 
 	tbl.mu.Lock()
-	// Check reconnect to existing seat first
 	seatIdx := tbl.findPlayerSeatLocked(req.GetPlayerId())
 	if seatIdx >= 0 {
 		seat := tbl.Seats[seatIdx]
 		seat.Online = true
+		seat.Trusteeship = false
 		seat.Sink = sink
 		seat.Beans = beans
 		if req.GetNickname() != "" {
 			seat.Nickname = req.GetNickname()
+		}
+		if req.GetCharacterId() != "" {
+			seat.CharacterID = req.GetCharacterId()
+		}
+		if req.GetCostumeId() != "" {
+			seat.CostumeID = req.GetCostumeId()
 		}
 		snap := tbl.buildSnapshotLocked(seatIdx)
 		tbl.broadcastSnapshotsExceptLocked(seatIdx)
@@ -358,7 +489,7 @@ func (m *Manager) EnterTable(ctx context.Context, req *pb.EnterTableReq, sink Cl
 	}
 	costumeID := req.GetCostumeId()
 	if costumeID == "" {
-		costumeID = "default"
+		costumeID = "daotong_base"
 	}
 
 	tbl.Seats[seatIdx] = &Seat{
@@ -368,7 +499,7 @@ func (m *Manager) EnterTable(ctx context.Context, req *pb.EnterTableReq, sink Cl
 		CharacterID: charID,
 		CostumeID:   costumeID,
 		Beans:       beans,
-		Ready:       true, // auto-ready on entry for fast multiplayer flow; ReadyReq can toggle
+		Ready:       true,
 		Online:      true,
 		BidScore:    -1,
 		Sink:        sink,
@@ -376,6 +507,13 @@ func (m *Manager) EnterTable(ctx context.Context, req *pb.EnterTableReq, sink Cl
 
 	m.mu.Lock()
 	m.playerTable[req.GetPlayerId()] = tbl.ID
+	m.profiles[req.GetPlayerId()] = &PlayerStats{
+		PlayerID:    req.GetPlayerId(),
+		Nickname:    nick,
+		CharacterID: charID,
+		CostumeID:   costumeID,
+		Beans:       beans,
+	}
 	m.mu.Unlock()
 
 	snap := tbl.buildSnapshotLocked(seatIdx)
@@ -384,15 +522,68 @@ func (m *Manager) EnterTable(ctx context.Context, req *pb.EnterTableReq, sink Cl
 	return tbl, seatIdx, snap, nil
 }
 
-// TryStartIfReady starts a new round once all 3 seats are occupied and ready.
-// Called by the transport layer immediately after sending EnterTableResp so
-// the 3rd joining client always receives EnterTableResp before DealCardsNotify.
-func (t *Table) TryStartIfReady() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.Phase == pb.TablePhase_PHASE_WAITING && t.allThreeReadyLocked() {
-		t.startRoundLocked()
+// FillBots explicitly populates empty seats in a waiting table with server-driven
+// companion seats so a single tester can run a full 3-player online match on demand.
+func (m *Manager) FillBots(tbl *Table) error {
+	if tbl == nil {
+		return errors.New("not in a table")
 	}
+	botRoster := []struct {
+		name    string
+		charID  string
+		costume string
+	}{
+		{"桃花道友", "taohua", "daotong_base"},
+		{"葫芦真人", "hulu", "daotong_base"},
+		{"青云小童", "daotong", "daotong_spring"},
+	}
+
+	tbl.mu.Lock()
+	defer tbl.mu.Unlock()
+	if tbl.Phase != pb.TablePhase_PHASE_WAITING {
+		return errors.New("can only fill companion seats while waiting")
+	}
+	usedChars := make(map[string]bool)
+	for _, s := range tbl.Seats {
+		if s != nil {
+			usedChars[s.CharacterID] = true
+		}
+	}
+	for i := int32(0); i < 3; i++ {
+		if tbl.Seats[i] != nil {
+			continue
+		}
+		chosen := botRoster[int(i)%len(botRoster)]
+		for _, cand := range botRoster {
+			if !usedChars[cand.charID] {
+				chosen = cand
+				usedChars[cand.charID] = true
+				break
+			}
+		}
+		m.mu.Lock()
+		botID := m.nextBotID
+		m.nextBotID++
+		m.mu.Unlock()
+
+		tbl.Seats[i] = &Seat{
+			Index:       i,
+			PlayerID:    botID,
+			Nickname:    chosen.name,
+			CharacterID: chosen.charID,
+			CostumeID:   chosen.costume,
+			Beans:       10000,
+			Ready:       true,
+			Online:      true,
+			IsBot:       true,
+			BidScore:    -1,
+		}
+	}
+	tbl.broadcastSnapshotsExceptLocked(-1)
+	if tbl.allThreeReadyLocked() {
+		tbl.startRoundLocked()
+	}
+	return nil
 }
 
 func (m *Manager) Disconnect(tbl *Table, playerID uint64, sink ClientSink) {
@@ -406,20 +597,17 @@ func (m *Manager) Disconnect(tbl *Table, playerID uint64, sink ClientSink) {
 		return
 	}
 	seat := tbl.Seats[idx]
-	// Ignore stale connection close if player already reconnected with a newer sink.
 	if seat.Sink != sink {
 		return
 	}
 	seat.Online = false
 	seat.Sink = nil
 	if tbl.Phase == pb.TablePhase_PHASE_WAITING {
-		// Free seat immediately if round hasn't started.
 		tbl.Seats[idx] = nil
 		m.mu.Lock()
 		delete(m.playerTable, playerID)
 		m.mu.Unlock()
 	} else {
-		// In active round, keep seat occupied for reconnect and enable trusteeship.
 		seat.Trusteeship = true
 	}
 	tbl.broadcastSnapshotsExceptLocked(-1)
@@ -446,6 +634,14 @@ func (m *Manager) LeaveTable(tbl *Table, playerID uint64) error {
 	return nil
 }
 
+func (t *Table) TryStartIfReady() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.Phase == pb.TablePhase_PHASE_WAITING && t.allThreeReadyLocked() {
+		t.startRoundLocked()
+	}
+}
+
 func (t *Table) SetReady(playerID uint64, ready bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -458,6 +654,11 @@ func (t *Table) SetReady(playerID uint64, ready bool) error {
 	}
 	if t.Phase == pb.TablePhase_PHASE_SETTLED {
 		t.Phase = pb.TablePhase_PHASE_WAITING
+		for _, s := range t.Seats {
+			if s != nil && s.IsBot {
+				s.Ready = true
+			}
+		}
 	}
 	t.Seats[idx].Ready = ready
 	t.broadcastSnapshotsExceptLocked(-1)
@@ -479,6 +680,140 @@ func (t *Table) SetTrusteeship(playerID uint64, enabled bool) error {
 	return nil
 }
 
+func (t *Table) UpdateCosmetic(playerID uint64, charID, costumeID string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	idx := t.findPlayerSeatLocked(playerID)
+	if idx < 0 {
+		return errors.New("seat not found")
+	}
+	if charID != "" {
+		t.Seats[idx].CharacterID = charID
+	}
+	if costumeID != "" {
+		t.Seats[idx].CostumeID = costumeID
+	}
+	t.broadcastSnapshotsExceptLocked(-1)
+	return nil
+}
+
+func (t *Table) HandleChat(playerID uint64, req *pb.ChatReq) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	idx := t.findPlayerSeatLocked(playerID)
+	if idx < 0 {
+		return errors.New("seat not found")
+	}
+	seat := t.Seats[idx]
+	t.broadcastLocked(&pb.ChatNotify{
+		TableId:      t.ID,
+		SeatIndex:    idx,
+		PlayerId:     seat.PlayerID,
+		Nickname:     seat.Nickname,
+		PresetId:     req.GetPresetId(),
+		Expression:   req.GetExpression(),
+		Text:         req.GetText(),
+		ServerUnixMs: time.Now().UnixMilli(),
+	})
+	return nil
+}
+
+func (t *Table) tick(ctx context.Context, now time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	nowMs := now.UnixMilli()
+	elapsed := now.Sub(t.TurnStartedAt)
+
+	switch t.Phase {
+	case pb.TablePhase_PHASE_BIDDING:
+		idx := t.CurrentTurnSeat
+		if idx < 0 || idx >= 3 || t.Seats[idx] == nil {
+			return
+		}
+		seat := t.Seats[idx]
+		shouldAuto := false
+		if seat.IsBot && elapsed >= t.timing.BotThinkDelay {
+			shouldAuto = true
+		} else if seat.Trusteeship && elapsed >= t.timing.TrusteeshipDelay {
+			shouldAuto = true
+		} else if nowMs >= t.TurnDeadlineMs {
+			shouldAuto = true
+		}
+		if shouldAuto {
+			score := int32(0)
+			if seat.IsBot && t.HighestBid < 3 {
+				score = t.decideBotBidLocked(seat)
+			}
+			_ = t.handleBidLocked(idx, score)
+		}
+
+	case pb.TablePhase_PHASE_DOUBLING:
+		for i := int32(0); i < 3; i++ {
+			seat := t.Seats[i]
+			if seat == nil || seat.DoubleActed {
+				continue
+			}
+			shouldAuto := false
+			if seat.IsBot && elapsed >= t.timing.BotThinkDelay {
+				shouldAuto = true
+			} else if seat.Trusteeship && elapsed >= t.timing.TrusteeshipDelay {
+				shouldAuto = true
+			} else if nowMs >= t.TurnDeadlineMs {
+				shouldAuto = true
+			}
+			if shouldAuto {
+				_ = t.handleDoubleLocked(i, pb.DoubleChoice_DOUBLE_NONE)
+			}
+		}
+
+	case pb.TablePhase_PHASE_PLAYING:
+		idx := t.CurrentTurnSeat
+		if idx < 0 || idx >= 3 || t.Seats[idx] == nil {
+			return
+		}
+		seat := t.Seats[idx]
+		shouldAuto := false
+		if seat.IsBot && elapsed >= t.timing.BotThinkDelay {
+			shouldAuto = true
+		} else if seat.Trusteeship && elapsed >= t.timing.TrusteeshipDelay {
+			shouldAuto = true
+		} else if nowMs >= t.TurnDeadlineMs {
+			seat.Trusteeship = true
+			shouldAuto = true
+		}
+		if shouldAuto {
+			prev := t.LastPlayEval
+			if t.LastPlaySeat == -1 || t.LastPlaySeat == idx {
+				prev = rules.Evaluation{}
+			}
+			cards, pass := rules.FindAutoPlay(seat.Hand, prev)
+			_, _ = t.handlePlayLocked(ctx, idx, &pb.PlayCardsReq{Pass: pass, Cards: cards})
+		}
+	}
+}
+
+func (t *Table) decideBotBidLocked(seat *Seat) int32 {
+	highCards := 0
+	for _, c := range seat.Hand {
+		if rules.Rank(c) >= 12 { // 2 or Joker
+			highCards++
+		}
+	}
+	want := int32(0)
+	if highCards >= 4 {
+		want = 3
+	} else if highCards >= 3 {
+		want = 2
+	} else if highCards >= 2 {
+		want = 1
+	}
+	if want > t.HighestBid {
+		return want
+	}
+	return 0
+}
+
 func (t *Table) HandleBid(playerID uint64, score int32) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -489,6 +824,10 @@ func (t *Table) HandleBid(playerID uint64, score int32) error {
 	if idx < 0 || idx != t.CurrentTurnSeat {
 		return errors.New("not your turn to bid")
 	}
+	return t.handleBidLocked(idx, score)
+}
+
+func (t *Table) handleBidLocked(idx int32, score int32) error {
 	if score < 0 || score > 3 {
 		return errors.New("bid score must be 0..3")
 	}
@@ -504,10 +843,11 @@ func (t *Table) HandleBid(playerID uint64, score int32) error {
 		t.HighestBidSeat = idx
 	}
 
+	now := time.Now()
+	t.TurnStartedAt = now
 	landlordConfirmed := false
 	if score == 3 || t.BidTurnsTaken >= 3 {
 		if t.HighestBidSeat < 0 {
-			// All three passed: assign first bidder with bid 1 to guarantee round progress.
 			t.HighestBid = 1
 			t.HighestBidSeat = t.FirstBidSeat
 		}
@@ -519,10 +859,10 @@ func (t *Table) HandleBid(playerID uint64, score int32) error {
 		rules.SortCardsDesc(ll.Hand)
 		t.Phase = pb.TablePhase_PHASE_DOUBLING
 		t.CurrentTurnSeat = -1
-		t.TurnDeadlineMs = time.Now().Add(15 * time.Second).UnixMilli()
+		t.TurnDeadlineMs = now.Add(t.timing.DoubleTimeout).UnixMilli()
 	} else {
 		t.CurrentTurnSeat = (t.CurrentTurnSeat + 1) % 3
-		t.TurnDeadlineMs = time.Now().Add(15 * time.Second).UnixMilli()
+		t.TurnDeadlineMs = now.Add(t.timing.BidTimeout).UnixMilli()
 	}
 
 	notify := &pb.BidNotify{
@@ -542,7 +882,6 @@ func (t *Table) HandleBid(playerID uint64, score int32) error {
 	}
 	t.broadcastLocked(notify)
 	if landlordConfirmed {
-		// Send updated snapshot so landlord receives full 20-card hand and others see hand_count=20.
 		t.broadcastSnapshotsExceptLocked(-1)
 	}
 	return nil
@@ -558,6 +897,10 @@ func (t *Table) HandleDouble(playerID uint64, choice pb.DoubleChoice) error {
 	if idx < 0 {
 		return errors.New("seat not found")
 	}
+	return t.handleDoubleLocked(idx, choice)
+}
+
+func (t *Table) handleDoubleLocked(idx int32, choice pb.DoubleChoice) error {
 	seat := t.Seats[idx]
 	if seat.DoubleActed {
 		return errors.New("already submitted double choice")
@@ -579,13 +922,15 @@ func (t *Table) HandleDouble(playerID uint64, choice pb.DoubleChoice) error {
 		}
 	}
 	if allDone {
+		now := time.Now()
 		t.Phase = pb.TablePhase_PHASE_PLAYING
 		t.CurrentTurnSeat = t.LandlordSeat
 		t.LastPlaySeat = -1
 		t.LastPlayEval = rules.Evaluation{}
 		t.LastPlayCards = nil
 		t.PassStreak = 0
-		t.TurnDeadlineMs = time.Now().Add(25 * time.Second).UnixMilli()
+		t.TurnStartedAt = now
+		t.TurnDeadlineMs = now.Add(t.timing.PlayTimeout).UnixMilli()
 	}
 
 	t.broadcastLocked(&pb.DoubleNotify{
@@ -611,8 +956,13 @@ func (t *Table) HandlePlay(ctx context.Context, playerID uint64, req *pb.PlayCar
 	if idx < 0 || idx != t.CurrentTurnSeat {
 		return &pb.PlayCardsResp{Ok: false, ErrMsg: "not your turn"}, nil
 	}
+	return t.handlePlayLocked(ctx, idx, req)
+}
+
+func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCardsReq) (*pb.PlayCardsResp, error) {
 	seat := t.Seats[idx]
 	isFreeLead := t.LastPlaySeat == -1 || t.LastPlaySeat == idx
+	now := time.Now()
 
 	if req.GetPass() {
 		if isFreeLead {
@@ -631,7 +981,8 @@ func (t *Table) HandlePlay(ctx context.Context, playerID uint64, req *pb.PlayCar
 			t.LastPlayCards = nil
 		}
 		t.CurrentTurnSeat = nextSeat
-		t.TurnDeadlineMs = time.Now().Add(25 * time.Second).UnixMilli()
+		t.TurnStartedAt = now
+		t.TurnDeadlineMs = now.Add(t.timing.PlayTimeout).UnixMilli()
 		t.broadcastLocked(&pb.PlayCardsNotify{
 			TableId:            t.ID,
 			SeatIndex:          idx,
@@ -666,6 +1017,7 @@ func (t *Table) HandlePlay(ctx context.Context, playerID uint64, req *pb.PlayCar
 	t.LastPlaySeat = idx
 	t.LastPlayEval = eval
 	t.LastPlayCards = cards
+	t.PlayedHistory = append(t.PlayedHistory, cards...)
 	t.PassStreak = 0
 
 	if eval.Type == pb.HandType_HAND_BOMB {
@@ -682,7 +1034,8 @@ func (t *Table) HandlePlay(ctx context.Context, playerID uint64, req *pb.PlayCar
 		nextSeat = -1
 	}
 	t.CurrentTurnSeat = nextSeat
-	t.TurnDeadlineMs = time.Now().Add(25 * time.Second).UnixMilli()
+	t.TurnStartedAt = now
+	t.TurnDeadlineMs = now.Add(t.timing.PlayTimeout).UnixMilli()
 
 	t.broadcastLocked(&pb.PlayCardsNotify{
 		TableId:            t.ID,
@@ -704,6 +1057,7 @@ func (t *Table) HandlePlay(ctx context.Context, playerID uint64, req *pb.PlayCar
 }
 
 func (t *Table) startRoundLocked() {
+	now := time.Now()
 	t.RoundNo++
 	t.Phase = pb.TablePhase_PHASE_BIDDING
 	t.Multiplier = 1
@@ -714,6 +1068,7 @@ func (t *Table) startRoundLocked() {
 	t.LastPlaySeat = -1
 	t.LastPlayEval = rules.Evaluation{}
 	t.LastPlayCards = nil
+	t.PlayedHistory = nil
 	t.PassStreak = 0
 	t.BombCount = 0
 	t.RocketCount = 0
@@ -724,7 +1079,8 @@ func (t *Table) startRoundLocked() {
 	}
 	t.FirstBidSeat = int32((t.RoundNo - 1) % 3)
 	t.CurrentTurnSeat = t.FirstBidSeat
-	t.TurnDeadlineMs = time.Now().Add(15 * time.Second).UnixMilli()
+	t.TurnStartedAt = now
+	t.TurnDeadlineMs = now.Add(t.timing.BidTimeout).UnixMilli()
 
 	for i := 0; i < 3; i++ {
 		hand := append([]uint32(nil), deck[i*17:(i+1)*17]...)
@@ -804,18 +1160,25 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			}
 		}
 
-		key := fmt.Sprintf("ddz:%d:r%d:p%d", t.ID, t.RoundNo, s.PlayerID)
-		finalBeans, err := t.bridge.CommitSettlement(ctx, platform.SettlementCommit{
-			IdempotencyKey: key,
-			TableID:        t.ID,
-			RoundNo:        t.RoundNo,
-			PlayerID:       s.PlayerID,
-			DeltaBeans:     delta,
-			FinalBeans:     s.Beans + delta,
-			Reason:         "doudizhu_round_settle",
-		})
-		if err == nil {
-			s.Beans = finalBeans
+		if !s.IsBot {
+			key := fmt.Sprintf("ddz:%d:r%d:p%d", t.ID, t.RoundNo, s.PlayerID)
+			finalBeans, err := t.bridge.CommitSettlement(ctx, platform.SettlementCommit{
+				IdempotencyKey: key,
+				TableID:        t.ID,
+				RoundNo:        t.RoundNo,
+				PlayerID:       s.PlayerID,
+				DeltaBeans:     delta,
+				FinalBeans:     s.Beans + delta,
+				Reason:         "doudizhu_round_settle",
+			})
+			if err == nil {
+				s.Beans = finalBeans
+			} else {
+				s.Beans += delta
+				if s.Beans < 0 {
+					s.Beans = 0
+				}
+			}
 		} else {
 			s.Beans += delta
 			if s.Beans < 0 {
@@ -833,6 +1196,10 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			FinalBeans:     s.Beans,
 			RemainingCards: append([]uint32(nil), s.Hand...),
 		})
+	}
+
+	if t.onRoundSettled != nil {
+		t.onRoundSettled(results)
 	}
 
 	t.broadcastLocked(&pb.RoundSettleNotify{
@@ -900,6 +1267,7 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32) *pb.TableSnapshotNotify {
 			DoubleActed:     s.DoubleActed,
 			LastActionCards: append([]uint32(nil), s.LastActionCards...),
 			LastActionPass:  s.LastActionPass,
+			IsBot:           s.IsBot,
 		})
 	}
 	snap := &pb.TableSnapshotNotify{
@@ -920,6 +1288,7 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32) *pb.TableSnapshotNotify {
 		Seats:              seats,
 		TurnDeadlineUnixMs: t.TurnDeadlineMs,
 		ServerUnixMs:       time.Now().UnixMilli(),
+		PlayedCardsHistory: append([]uint32(nil), t.PlayedHistory...),
 	}
 	if t.LandlordSeat >= 0 {
 		snap.BottomCards = append([]uint32(nil), t.BottomCards...)

@@ -40,7 +40,7 @@ func Suit(card uint32) int {
 type Evaluation struct {
 	Type     pb.HandType
 	MainRank int
-	SeqLen   int // number of main-rank steps (1 for single/pair/triple/bomb; >=5 for straight; >=3 for double straight; >=2 for airplane)
+	SeqLen   int
 	Count    int
 }
 
@@ -134,7 +134,6 @@ func Classify(cards []uint32) Evaluation {
 		counts[Rank(c)]++
 	}
 
-	// Rocket (Small + Big Joker)
 	if n == 2 && counts[13] == 1 && counts[14] == 1 {
 		return Evaluation{Type: pb.HandType_HAND_ROCKET, MainRank: 14, SeqLen: 1, Count: 2}
 	}
@@ -153,7 +152,6 @@ func Classify(cards []uint32) Evaluation {
 		}
 	}
 
-	// 1..5 card non-sequence core patterns
 	switch n {
 	case 1:
 		return Evaluation{Type: pb.HandType_HAND_SINGLE, MainRank: singles[0], SeqLen: 1, Count: 1}
@@ -181,22 +179,18 @@ func Classify(cards []uint32) Evaluation {
 		}
 	}
 
-	// Straight: >= 5 consecutive single cards, max rank A (11)
 	if n >= 5 && len(singles) == n && singles[len(singles)-1] <= 11 && isConsecutive(singles) {
 		return Evaluation{Type: pb.HandType_HAND_STRAIGHT, MainRank: singles[0], SeqLen: n, Count: n}
 	}
 
-	// Double straight: >= 3 consecutive pairs, max rank A (11)
 	if n >= 6 && n%2 == 0 && len(pairs) == n/2 && pairs[len(pairs)-1] <= 11 && isConsecutive(pairs) {
 		return Evaluation{Type: pb.HandType_HAND_DOUBLE_STRAIGHT, MainRank: pairs[0], SeqLen: len(pairs), Count: n}
 	}
 
-	// Pure Airplane: k >= 2 consecutive triples, max rank A (11)
 	if n >= 6 && n%3 == 0 && len(triples) == n/3 && triples[len(triples)-1] <= 11 && isConsecutive(triples) {
 		return Evaluation{Type: pb.HandType_HAND_AIRPLANE, MainRank: triples[0], SeqLen: len(triples), Count: n}
 	}
 
-	// Airplane with single kickers: n == 4*k, k >= 2
 	if n >= 8 && n%4 == 0 {
 		k := n / 4
 		if start, ok := findHighestTripleRun(&counts, k); ok {
@@ -204,7 +198,6 @@ func Classify(cards []uint32) Evaluation {
 		}
 	}
 
-	// Airplane with pair kickers: n == 5*k, k >= 2
 	if n >= 10 && n%5 == 0 {
 		k := n / 5
 		if start, ok := findHighestTripleRunWithPairs(&counts, k); ok {
@@ -212,12 +205,10 @@ func Classify(cards []uint32) Evaluation {
 		}
 	}
 
-	// Four + 2 singles (n == 6)
 	if n == 6 && len(quads) == 1 {
 		return Evaluation{Type: pb.HandType_HAND_FOUR_TWO_SINGLES, MainRank: quads[0], SeqLen: 1, Count: 6}
 	}
 
-	// Four + 2 pairs (n == 8)
 	if n == 8 && len(quads) >= 1 && len(singles) == 0 && len(triples) == 0 {
 		if len(quads) == 2 || (len(quads) == 1 && len(pairs) == 2) {
 			mainRank := quads[len(quads)-1]
@@ -229,7 +220,6 @@ func Classify(cards []uint32) Evaluation {
 }
 
 // CanBeat returns true if next is a valid hand that legally beats prev.
-// If prev is HAND_INVALID or HAND_PASS (new trick), any valid non-pass hand wins.
 func CanBeat(prev, next Evaluation) bool {
 	if next.Type == pb.HandType_HAND_INVALID || next.Type == pb.HandType_HAND_PASS {
 		return false
@@ -255,11 +245,10 @@ func CanBeat(prev, next Evaluation) bool {
 	return next.Type == prev.Type && next.SeqLen == prev.SeqLen && next.MainRank > prev.MainRank
 }
 
-// FindAutoPlay selects a deterministic legal move for trusteeship (托管) or timeout auto-play.
-// Returns (cards, pass). If prev is empty/pass, always leads the lowest single card.
-func FindAutoPlay(hand []uint32, prev Evaluation) ([]uint32, bool) {
+// FindHints enumerates legal beating plays ordered from smallest non-bomb to bomb/rocket.
+func FindHints(hand []uint32, prev Evaluation) [][]uint32 {
 	if len(hand) == 0 {
-		return nil, true
+		return nil
 	}
 	sorted := make([]uint32, len(hand))
 	copy(sorted, hand)
@@ -271,38 +260,75 @@ func FindAutoPlay(hand []uint32, prev Evaluation) ([]uint32, bool) {
 		return sorted[i] < sorted[j]
 	})
 
-	// Free lead: play lowest single (or entire hand if the whole remaining hand is a valid single play).
-	if prev.Type == pb.HandType_HAND_INVALID || prev.Type == pb.HandType_HAND_PASS {
-		if eval := Classify(sorted); eval.Type != pb.HandType_HAND_INVALID {
-			return sorted, false
-		}
-		return []uint32{sorted[0]}, false
-	}
-
-	// Group by rank ascending
 	byRank := make([][]uint32, 15)
 	for _, c := range sorted {
-		r := Rank(c)
-		byRank[r] = append(byRank[r], c)
+		byRank[Rank(c)] = append(byRank[Rank(c)], c)
+	}
+
+	var hints [][]uint32
+	if prev.Type == pb.HandType_HAND_INVALID || prev.Type == pb.HandType_HAND_PASS {
+		if ev := Classify(sorted); ev.Type != pb.HandType_HAND_INVALID {
+			hints = append(hints, sorted)
+		}
+		// Suggest smallest straight, pair, triple, and single for leading
+		for start := 0; start <= 7; start++ {
+			run := make([]uint32, 0, 12)
+			for r := start; r <= 11 && len(byRank[r]) >= 1; r++ {
+				run = append(run, byRank[r][0])
+			}
+			if len(run) >= 5 {
+				hints = append(hints, run)
+				break
+			}
+		}
+		for r := 0; r < 13; r++ {
+			if len(byRank[r]) == 3 {
+				// Prefer triple+single if possible
+				attached := false
+				for kr := 0; kr < 13; kr++ {
+					if kr != r && len(byRank[kr]) == 1 {
+						hints = append(hints, []uint32{byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0]})
+						attached = true
+						break
+					}
+				}
+				if !attached {
+					hints = append(hints, append([]uint32(nil), byRank[r][:3]...))
+				}
+				break
+			}
+		}
+		for r := 0; r < 13; r++ {
+			if len(byRank[r]) == 2 {
+				hints = append(hints, []uint32{byRank[r][0], byRank[r][1]})
+				break
+			}
+		}
+		hints = append(hints, []uint32{sorted[0]})
+		return hints
+	}
+
+	if prev.Type == pb.HandType_HAND_ROCKET {
+		return nil
 	}
 
 	switch prev.Type {
 	case pb.HandType_HAND_SINGLE:
 		for r := prev.MainRank + 1; r < 15; r++ {
 			if len(byRank[r]) >= 1 {
-				return []uint32{byRank[r][0]}, false
+				hints = append(hints, []uint32{byRank[r][0]})
 			}
 		}
 	case pb.HandType_HAND_PAIR:
 		for r := prev.MainRank + 1; r < 13; r++ {
 			if len(byRank[r]) >= 2 {
-				return []uint32{byRank[r][0], byRank[r][1]}, false
+				hints = append(hints, []uint32{byRank[r][0], byRank[r][1]})
 			}
 		}
 	case pb.HandType_HAND_TRIPLE:
 		for r := prev.MainRank + 1; r < 13; r++ {
 			if len(byRank[r]) >= 3 {
-				return byRank[r][:3], false
+				hints = append(hints, append([]uint32(nil), byRank[r][:3]...))
 			}
 		}
 	case pb.HandType_HAND_TRIPLE_SINGLE:
@@ -310,7 +336,8 @@ func FindAutoPlay(hand []uint32, prev Evaluation) ([]uint32, bool) {
 			if len(byRank[r]) >= 3 {
 				for kr := 0; kr < 15; kr++ {
 					if kr != r && len(byRank[kr]) >= 1 {
-						return []uint32{byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0]}, false
+						hints = append(hints, []uint32{byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0]})
+						break
 					}
 				}
 			}
@@ -320,30 +347,82 @@ func FindAutoPlay(hand []uint32, prev Evaluation) ([]uint32, bool) {
 			if len(byRank[r]) >= 3 {
 				for kr := 0; kr < 13; kr++ {
 					if kr != r && len(byRank[kr]) >= 2 {
-						return []uint32{byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0], byRank[kr][1]}, false
+						hints = append(hints, []uint32{byRank[r][0], byRank[r][1], byRank[r][2], byRank[kr][0], byRank[kr][1]})
+						break
 					}
 				}
 			}
 		}
-	}
-
-	// Check bomb fallback (except against rocket)
-	if prev.Type != pb.HandType_HAND_ROCKET {
-		minBombRank := 0
-		if prev.Type == pb.HandType_HAND_BOMB {
-			minBombRank = prev.MainRank + 1
-		}
-		for r := minBombRank; r < 13; r++ {
-			if len(byRank[r]) == 4 {
-				return byRank[r][:4], false
+	case pb.HandType_HAND_STRAIGHT:
+		for start := prev.MainRank + 1; start+prev.SeqLen-1 <= 11; start++ {
+			cand := make([]uint32, 0, prev.SeqLen)
+			ok := true
+			for r := start; r < start+prev.SeqLen; r++ {
+				if len(byRank[r]) < 1 {
+					ok = false
+					break
+				}
+				cand = append(cand, byRank[r][0])
+			}
+			if ok {
+				hints = append(hints, cand)
 			}
 		}
-		if len(byRank[13]) == 1 && len(byRank[14]) == 1 {
-			return []uint32{SmallJoker, BigJoker}, false
+	case pb.HandType_HAND_DOUBLE_STRAIGHT:
+		for start := prev.MainRank + 1; start+prev.SeqLen-1 <= 11; start++ {
+			cand := make([]uint32, 0, prev.SeqLen*2)
+			ok := true
+			for r := start; r < start+prev.SeqLen; r++ {
+				if len(byRank[r]) < 2 {
+					ok = false
+					break
+				}
+				cand = append(cand, byRank[r][0], byRank[r][1])
+			}
+			if ok {
+				hints = append(hints, cand)
+			}
+		}
+	case pb.HandType_HAND_AIRPLANE:
+		for start := prev.MainRank + 1; start+prev.SeqLen-1 <= 11; start++ {
+			cand := make([]uint32, 0, prev.SeqLen*3)
+			ok := true
+			for r := start; r < start+prev.SeqLen; r++ {
+				if len(byRank[r]) < 3 {
+					ok = false
+					break
+				}
+				cand = append(cand, byRank[r][0], byRank[r][1], byRank[r][2])
+			}
+			if ok {
+				hints = append(hints, cand)
+			}
 		}
 	}
 
-	return nil, true
+	// Bombs & Rocket
+	minBomb := 0
+	if prev.Type == pb.HandType_HAND_BOMB {
+		minBomb = prev.MainRank + 1
+	}
+	for r := minBomb; r < 13; r++ {
+		if len(byRank[r]) == 4 {
+			hints = append(hints, append([]uint32(nil), byRank[r][:4]...))
+		}
+	}
+	if len(byRank[13]) == 1 && len(byRank[14]) == 1 {
+		hints = append(hints, []uint32{SmallJoker, BigJoker})
+	}
+	return hints
+}
+
+// FindAutoPlay selects a deterministic legal move for trusteeship (托管), timeout, or companion seats.
+func FindAutoPlay(hand []uint32, prev Evaluation) ([]uint32, bool) {
+	hints := FindHints(hand, prev)
+	if len(hints) == 0 {
+		return nil, true
+	}
+	return hints[0], false
 }
 
 func isConsecutive(ranks []int) bool {
@@ -383,7 +462,6 @@ func findHighestTripleRunWithPairs(counts *[15]int, k int) (int, bool) {
 		if !ok {
 			continue
 		}
-		// Remaining cards must all form pairs (even count per rank, no jokers)
 		remPairs := 0
 		valid := true
 		for r := 0; r < 15; r++ {

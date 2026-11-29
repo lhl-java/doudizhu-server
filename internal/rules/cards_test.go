@@ -85,3 +85,24 @@ func TestCanBeat(t *testing.T) {
 		t.Fatal("nothing should beat rocket")
 	}
 }
+
+func TestFindHints(t *testing.T) {
+	// Hand contains 4-8 straight, pair of Ks, and bomb of 2s
+	hand := []uint32{
+		card(1, 0), card(2, 0), card(3, 0), card(4, 0), card(5, 0),
+		card(10, 0), card(10, 1),
+		card(12, 0), card(12, 1), card(12, 2), card(12, 3),
+	}
+	prevStraight := Classify([]uint32{card(0, 0), card(1, 1), card(2, 2), card(3, 3), card(4, 1)})
+	hints := FindHints(hand, prevStraight)
+	if len(hints) < 2 {
+		t.Fatalf("expected straight hint + bomb hint, got %d hints", len(hints))
+	}
+	if Classify(hints[0]).Type != pb.HandType_HAND_STRAIGHT {
+		t.Fatalf("expected first hint to be higher straight, got %v", Classify(hints[0]).Type)
+	}
+	if Classify(hints[1]).Type != pb.HandType_HAND_BOMB {
+		t.Fatalf("expected second hint to be bomb fallback, got %v", Classify(hints[1]).Type)
+	}
+}
+

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ type Config struct {
 	WSAddr        string
 	PublicTCPHost string
 	PublicWSURL   string
+	TickInterval  time.Duration
 }
 
 type Server struct {
@@ -38,6 +40,7 @@ type Server struct {
 
 	httpSrv *http.Server
 	wsSrv   *http.Server
+	stopCh  chan struct{}
 	wg      sync.WaitGroup
 }
 
@@ -51,10 +54,14 @@ func New(cfg Config, bridge platform.Bridge) *Server {
 	if cfg.WSAddr == "" {
 		cfg.WSAddr = ":19201"
 	}
+	if cfg.TickInterval <= 0 {
+		cfg.TickInterval = 200 * time.Millisecond
+	}
 	return &Server{
 		cfg:     cfg,
 		bridge:  bridge,
 		manager: table.NewManager(bridge),
+		stopCh:  make(chan struct{}),
 	}
 }
 
@@ -79,6 +86,8 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/healthz", s.handleHealth)
 	httpMux.HandleFunc("/api/ddz/tiers", s.withCORS(s.handleTiers))
 	httpMux.HandleFunc("/api/ddz/tables", s.withCORS(s.handleTables))
+	httpMux.HandleFunc("/api/ddz/profile", s.withCORS(s.handleProfile))
+	httpMux.HandleFunc("/api/ddz/leaderboard", s.withCORS(s.handleLeaderboard))
 	httpMux.HandleFunc("/api/ddz/match/join", s.withCORS(s.handleMatchJoin))
 	httpMux.HandleFunc("/api/ddz/friend/create", s.withCORS(s.handleFriendCreate))
 	httpMux.HandleFunc("/api/ddz/friend/join", s.withCORS(s.handleFriendJoin))
@@ -89,7 +98,7 @@ func (s *Server) Start() error {
 	wsMux.HandleFunc("/healthz", s.handleHealth)
 	s.wsSrv = &http.Server{Handler: wsMux, ReadHeaderTimeout: 10 * time.Second}
 
-	s.wg.Add(3)
+	s.wg.Add(4)
 	go func() {
 		defer s.wg.Done()
 		if err := s.httpSrv.Serve(s.httpLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -106,6 +115,19 @@ func (s *Server) Start() error {
 		defer s.wg.Done()
 		s.acceptTCP()
 	}()
+	go func() {
+		defer s.wg.Done()
+		ticker := time.NewTicker(s.cfg.TickInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.stopCh:
+				return
+			case now := <-ticker.C:
+				s.manager.TickAll(context.Background(), now)
+			}
+		}
+	}()
 
 	log.Printf("[ddz-battle] started HTTP=%s TCP=%s WS=%s/ws",
 		s.httpLn.Addr().String(), s.tcpLn.Addr().String(), s.wsLn.Addr().String())
@@ -117,6 +139,11 @@ func (s *Server) TCPAddr() string  { return s.tcpLn.Addr().String() }
 func (s *Server) WSAddr() string   { return s.wsLn.Addr().String() }
 
 func (s *Server) Close() error {
+	select {
+	case <-s.stopCh:
+	default:
+		close(s.stopCh)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if s.httpSrv != nil {
@@ -162,6 +189,24 @@ func (s *Server) handleTiers(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleTables(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"tables": s.manager.ListActiveTables(),
+	})
+}
+
+func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	pidStr := r.URL.Query().Get("player_id")
+	pid, err := strconv.ParseUint(pidStr, 10, 64)
+	if err != nil || pid == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	prof := s.manager.GetProfile(r.Context(), pid)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": prof})
+}
+
+func (s *Server) handleLeaderboard(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"entries": s.manager.Leaderboard(20),
 	})
 }
 
@@ -420,6 +465,38 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 			return
 		}
 		if err := c.tbl.SetTrusteeship(c.playerID, req.GetEnabled()); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.FillBotsReq":
+		if c.tbl == nil {
+			return
+		}
+		if err := c.srv.manager.FillBots(c.tbl); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.UpdateCosmeticReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.UpdateCosmeticReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		if err := c.tbl.UpdateCosmetic(c.playerID, req.GetCharacterId(), req.GetCostumeId()); err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
+		}
+
+	case "doudizhu.ChatReq":
+		if c.tbl == nil {
+			return
+		}
+		var req pb.ChatReq
+		if err := proto.Unmarshal(frame.Payload, &req); err != nil {
+			return
+		}
+		if err := c.tbl.HandleChat(c.playerID, &req); err != nil {
 			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
 		}
 

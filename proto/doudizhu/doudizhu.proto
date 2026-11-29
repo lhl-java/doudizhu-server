@@ -54,7 +54,7 @@ message SeatInfo {
   uint64 player_id = 2;
   string nickname = 3;
   string character_id = 4; // daotong / taohua / hulu
-  string costume_id = 5;
+  string costume_id = 5;   // daotong_base / daotong_spring / daotong_ink / daotong_moon / daotong_snow / daotong_festival
   int64 beans = 6;
   bool ready = 7;
   bool online = 8;
@@ -66,6 +66,7 @@ message SeatInfo {
   bool double_acted = 14;
   repeated uint32 last_action_cards = 15;
   bool last_action_pass = 16;
+  bool is_bot = 17;
 }
 
 message EnterTableReq {
@@ -95,6 +96,32 @@ message LeaveTableReq {}
 
 message ToggleTrusteeshipReq {
   bool enabled = 1;
+}
+
+// Explicitly request server-driven companion seats for open slots in a waiting table.
+// Default matchmaking and friend rooms wait for real human players unless this is sent.
+message FillBotsReq {}
+
+message UpdateCosmeticReq {
+  string character_id = 1;
+  string costume_id = 2;
+}
+
+message ChatReq {
+  int32 preset_id = 1;
+  string expression = 2; // calm/smile/laugh/thinking/surprise/smug/sad/angry
+  string text = 3;
+}
+
+message ChatNotify {
+  uint64 table_id = 1;
+  int32 seat_index = 2;
+  uint64 player_id = 3;
+  string nickname = 4;
+  int32 preset_id = 5;
+  string expression = 6;
+  string text = 7;
+  int64 server_unix_ms = 8;
 }
 
 message BidReq {
@@ -137,6 +164,7 @@ message TableSnapshotNotify {
   repeated SeatInfo seats = 17;
   int64 turn_deadline_unix_ms = 18;
   int64 server_unix_ms = 19;
+  repeated uint32 played_cards_history = 20; // for card counter (记牌器) & reconnect recovery
 }
 
 message DealCardsNotify {
