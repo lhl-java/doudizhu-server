@@ -109,6 +109,7 @@ type Table struct {
 	BottomCards     []uint32
 	BombCount       int32
 	RocketCount     int32
+	PotBeans        int64
 	TurnStartedAt   time.Time
 	TurnDeadlineMs  int64
 	DeckSeed        int64
@@ -768,11 +769,15 @@ func (t *Table) HandleOpenHand(playerID uint64) error {
 	}
 	seat.OpenHand = true
 	t.Multiplier *= 2
+	if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
+		t.PotBeans += t.BaseScore
+	}
 	t.broadcastLocked(&pb.OpenHandNotify{
 		TableId:    t.ID,
 		SeatIndex:  idx,
 		Cards:      append([]uint32(nil), seat.Hand...),
 		Multiplier: t.Multiplier,
+		PotBeans:   t.PotBeans,
 	})
 	t.broadcastSnapshotsExceptLocked(-1)
 	return nil
@@ -1088,6 +1093,7 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 			NextTurnSeat:       t.CurrentTurnSeat,
 			IsNewTrick:         isNewTrick,
 			TurnDeadlineUnixMs: t.TurnDeadlineMs,
+			PotBeans:           t.PotBeans,
 		})
 		return &pb.PlayCardsResp{Ok: true, HandType: pb.HandType_HAND_PASS}, nil
 	}
@@ -1122,10 +1128,16 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 		t.BombCount++
 		seat.BombsInRound++
 		t.Multiplier *= 2
+		if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
+			t.PotBeans += t.BaseScore * 2
+		}
 	} else if eval.Type == pb.HandType_HAND_ROCKET {
 		t.RocketCount++
 		seat.BombsInRound++
 		t.Multiplier *= 2
+		if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
+			t.PotBeans += t.BaseScore * 4
+		}
 	}
 
 	roundEnded := len(seat.Hand) == 0
@@ -1148,6 +1160,7 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 		NextTurnSeat:       nextSeat,
 		IsNewTrick:         false,
 		TurnDeadlineUnixMs: t.TurnDeadlineMs,
+		PotBeans:           t.PotBeans,
 	})
 
 	if roundEnded {
@@ -1173,6 +1186,7 @@ func (t *Table) startRoundLocked() {
 	t.PassStreak = 0
 	t.BombCount = 0
 	t.RocketCount = 0
+	t.PotBeans = 0
 
 	var deck []uint32
 	if t.Mode == pb.RoomMode_ROOM_MODE_NO_SHUFFLE {
@@ -1248,6 +1262,7 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		}
 		if spring || antiSpring {
 			t.Multiplier *= 2
+			t.PotBeans += t.BaseScore * 3
 		}
 	}
 
@@ -1265,6 +1280,7 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		isLandlord := i == t.LandlordSeat
 		isWinner := (landlordWon && isLandlord) || (!landlordWon && !isLandlord)
 		var delta int64
+		var potBonus int64
 		if t.Mode == pb.RoomMode_ROOM_MODE_PUZZLE {
 			if i == 0 && landlordWon {
 				delta = puzzleBonus
@@ -1272,6 +1288,7 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		} else if isLandlord {
 			if landlordWon {
 				delta = unitDelta * 2
+				potBonus = t.PotBeans
 			} else {
 				delta = -unitDelta * 2
 			}
@@ -1280,8 +1297,10 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 				delta = -unitDelta
 			} else {
 				delta = unitDelta
+				potBonus = t.PotBeans / 2
 			}
 		}
+		totalDelta := delta + potBonus
 
 		var rankUp bool
 		var newRankTitle string
@@ -1294,14 +1313,14 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 				TableID:        t.ID,
 				RoundNo:        t.RoundNo,
 				PlayerID:       s.PlayerID,
-				DeltaBeans:     delta,
-				FinalBeans:     s.Beans + delta,
+				DeltaBeans:     totalDelta,
+				FinalBeans:     s.Beans + totalDelta,
 				Reason:         "doudizhu_round_settle",
 			})
 			if err == nil {
 				s.Beans = finalBeans
 			} else {
-				s.Beans += delta
+				s.Beans += totalDelta
 				if s.Beans < 0 {
 					s.Beans = 0
 				}
@@ -1314,7 +1333,7 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			rankPoints = p.RankPoints
 			winStreak = p.WinStreak
 		} else {
-			s.Beans += delta
+			s.Beans += totalDelta
 			if s.Beans < 0 {
 				s.Beans = 0
 			}
@@ -1333,10 +1352,11 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			NewRankTitle:   newRankTitle,
 			RankPoints:     int32(rankPoints),
 			WinStreak:      int32(winStreak),
+			PotBonusBeans:  potBonus,
 		})
 		replaySeats = append(replaySeats, store.ReplaySeatSummary{
 			SeatIndex: i, PlayerID: s.PlayerID, Nickname: s.Nickname,
-			IsLandlord: isLandlord, IsWinner: isWinner, DeltaBeans: delta, FinalBeans: s.Beans,
+			IsLandlord: isLandlord, IsWinner: isWinner, DeltaBeans: totalDelta, FinalBeans: s.Beans,
 		})
 	}
 
@@ -1370,6 +1390,7 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		Results:          results,
 		PuzzleId:         t.PuzzleID,
 		PuzzleBonusBeans: puzzleBonus,
+		PotBeans:         t.PotBeans,
 	})
 }
 
@@ -1470,6 +1491,7 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 		IsSpectator:        isSpectator,
 		PuzzleId:           t.PuzzleID,
 		SpectatorCount:     int32(len(t.Spectators)),
+		PotBeans:           t.PotBeans,
 	}
 	if t.LandlordSeat >= 0 && len(t.BottomCards) > 0 {
 		snap.BottomCards = append([]uint32(nil), t.BottomCards...)

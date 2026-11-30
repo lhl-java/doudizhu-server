@@ -782,6 +782,7 @@ type OpenHandNotify struct {
 	SeatIndex     int32                  `protobuf:"varint,2,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
 	Cards         []uint32               `protobuf:"varint,3,rep,packed,name=cards,proto3" json:"cards,omitempty"`
 	Multiplier    int32                  `protobuf:"varint,4,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
+	PotBeans      int64                  `protobuf:"varint,5,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -840,6 +841,13 @@ func (x *OpenHandNotify) GetCards() []uint32 {
 func (x *OpenHandNotify) GetMultiplier() int32 {
 	if x != nil {
 		return x.Multiplier
+	}
+	return 0
+}
+
+func (x *OpenHandNotify) GetPotBeans() int64 {
+	if x != nil {
+		return x.PotBeans
 	}
 	return 0
 }
@@ -1441,6 +1449,7 @@ type TableSnapshotNotify struct {
 	IsSpectator        bool                   `protobuf:"varint,21,opt,name=is_spectator,json=isSpectator,proto3" json:"is_spectator,omitempty"`
 	PuzzleId           string                 `protobuf:"bytes,22,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
 	SpectatorCount     int32                  `protobuf:"varint,23,opt,name=spectator_count,json=spectatorCount,proto3" json:"spectator_count,omitempty"`
+	PotBeans           int64                  `protobuf:"varint,24,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -1632,6 +1641,13 @@ func (x *TableSnapshotNotify) GetPuzzleId() string {
 func (x *TableSnapshotNotify) GetSpectatorCount() int32 {
 	if x != nil {
 		return x.SpectatorCount
+	}
+	return 0
+}
+
+func (x *TableSnapshotNotify) GetPotBeans() int64 {
+	if x != nil {
+		return x.PotBeans
 	}
 	return 0
 }
@@ -1964,6 +1980,7 @@ type PlayCardsNotify struct {
 	NextTurnSeat       int32                  `protobuf:"varint,8,opt,name=next_turn_seat,json=nextTurnSeat,proto3" json:"next_turn_seat,omitempty"`
 	IsNewTrick         bool                   `protobuf:"varint,9,opt,name=is_new_trick,json=isNewTrick,proto3" json:"is_new_trick,omitempty"`
 	TurnDeadlineUnixMs int64                  `protobuf:"varint,10,opt,name=turn_deadline_unix_ms,json=turnDeadlineUnixMs,proto3" json:"turn_deadline_unix_ms,omitempty"`
+	PotBeans           int64                  `protobuf:"varint,11,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -2068,6 +2085,13 @@ func (x *PlayCardsNotify) GetTurnDeadlineUnixMs() int64 {
 	return 0
 }
 
+func (x *PlayCardsNotify) GetPotBeans() int64 {
+	if x != nil {
+		return x.PotBeans
+	}
+	return 0
+}
+
 type SeatSettleResult struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	SeatIndex      int32                  `protobuf:"varint,1,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
@@ -2082,6 +2106,7 @@ type SeatSettleResult struct {
 	NewRankTitle   string                 `protobuf:"bytes,10,opt,name=new_rank_title,json=newRankTitle,proto3" json:"new_rank_title,omitempty"`
 	RankPoints     int32                  `protobuf:"varint,11,opt,name=rank_points,json=rankPoints,proto3" json:"rank_points,omitempty"`
 	WinStreak      int32                  `protobuf:"varint,12,opt,name=win_streak,json=winStreak,proto3" json:"win_streak,omitempty"`
+	PotBonusBeans  int64                  `protobuf:"varint,13,opt,name=pot_bonus_beans,json=potBonusBeans,proto3" json:"pot_bonus_beans,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -2200,6 +2225,13 @@ func (x *SeatSettleResult) GetWinStreak() int32 {
 	return 0
 }
 
+func (x *SeatSettleResult) GetPotBonusBeans() int64 {
+	if x != nil {
+		return x.PotBonusBeans
+	}
+	return 0
+}
+
 type RoundSettleNotify struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	TableId          uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
@@ -2214,6 +2246,7 @@ type RoundSettleNotify struct {
 	Results          []*SeatSettleResult    `protobuf:"bytes,10,rep,name=results,proto3" json:"results,omitempty"`
 	PuzzleId         string                 `protobuf:"bytes,11,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
 	PuzzleBonusBeans int64                  `protobuf:"varint,12,opt,name=puzzle_bonus_beans,json=puzzleBonusBeans,proto3" json:"puzzle_bonus_beans,omitempty"`
+	PotBeans         int64                  `protobuf:"varint,13,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -2328,6 +2361,13 @@ func (x *RoundSettleNotify) GetPuzzleId() string {
 func (x *RoundSettleNotify) GetPuzzleBonusBeans() int64 {
 	if x != nil {
 		return x.PuzzleBonusBeans
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetPotBeans() int64 {
+	if x != nil {
+		return x.PotBeans
 	}
 	return 0
 }
@@ -2540,7 +2580,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\fcharacter_id\x18\x04 \x01(\tR\vcharacterId\x12\x1d\n" +
 	"\n" +
 	"costume_id\x18\x05 \x01(\tR\tcostumeId\"\r\n" +
-	"\vOpenHandReq\"\x80\x01\n" +
+	"\vOpenHandReq\"\x9d\x01\n" +
 	"\x0eOpenHandNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1d\n" +
 	"\n" +
@@ -2548,7 +2588,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x05cards\x18\x03 \x03(\rR\x05cards\x12\x1e\n" +
 	"\n" +
 	"multiplier\x18\x04 \x01(\x05R\n" +
-	"multiplier\" \n" +
+	"multiplier\x12\x1b\n" +
+	"\tpot_beans\x18\x05 \x01(\x03R\bpotBeans\" \n" +
 	"\bReadyReq\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\bR\x05ready\"\x0f\n" +
 	"\rLeaveTableReq\"0\n" +
@@ -2588,7 +2629,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\rPlayCardsResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x17\n" +
 	"\aerr_msg\x18\x02 \x01(\tR\x06errMsg\x12/\n" +
-	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xe0\x06\n" +
+	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xfd\x06\n" +
 	"\x13TableSnapshotNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12&\n" +
@@ -2616,7 +2657,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x14played_cards_history\x18\x14 \x03(\rR\x12playedCardsHistory\x12!\n" +
 	"\fis_spectator\x18\x15 \x01(\bR\visSpectator\x12\x1b\n" +
 	"\tpuzzle_id\x18\x16 \x01(\tR\bpuzzleId\x12'\n" +
-	"\x0fspectator_count\x18\x17 \x01(\x05R\x0espectatorCount\"\xf1\x01\n" +
+	"\x0fspectator_count\x18\x17 \x01(\x05R\x0espectatorCount\x12\x1b\n" +
+	"\tpot_beans\x18\x18 \x01(\x03R\bpotBeans\"\xf1\x01\n" +
 	"\x0fDealCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12\x17\n" +
@@ -2654,7 +2696,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\ball_done\x18\x05 \x01(\bR\aallDone\x12$\n" +
 	"\x0enext_turn_seat\x18\x06 \x01(\x05R\fnextTurnSeat\x12*\n" +
 	"\x05phase\x18\a \x01(\x0e2\x14.doudizhu.TablePhaseR\x05phase\x121\n" +
-	"\x15turn_deadline_unix_ms\x18\b \x01(\x03R\x12turnDeadlineUnixMs\"\xea\x02\n" +
+	"\x15turn_deadline_unix_ms\x18\b \x01(\x03R\x12turnDeadlineUnixMs\"\x87\x03\n" +
 	"\x0fPlayCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1d\n" +
 	"\n" +
@@ -2670,7 +2712,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\fis_new_trick\x18\t \x01(\bR\n" +
 	"isNewTrick\x121\n" +
 	"\x15turn_deadline_unix_ms\x18\n" +
-	" \x01(\x03R\x12turnDeadlineUnixMs\"\x92\x03\n" +
+	" \x01(\x03R\x12turnDeadlineUnixMs\x12\x1b\n" +
+	"\tpot_beans\x18\v \x01(\x03R\bpotBeans\"\xba\x03\n" +
 	"\x10SeatSettleResult\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -2690,7 +2733,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\vrank_points\x18\v \x01(\x05R\n" +
 	"rankPoints\x12\x1d\n" +
 	"\n" +
-	"win_streak\x18\f \x01(\x05R\twinStreak\"\xb2\x03\n" +
+	"win_streak\x18\f \x01(\x05R\twinStreak\x12&\n" +
+	"\x0fpot_bonus_beans\x18\r \x01(\x03R\rpotBonusBeans\"\xcf\x03\n" +
 	"\x11RoundSettleNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12!\n" +
@@ -2707,7 +2751,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\aresults\x18\n" +
 	" \x03(\v2\x1a.doudizhu.SeatSettleResultR\aresults\x12\x1b\n" +
 	"\tpuzzle_id\x18\v \x01(\tR\bpuzzleId\x12,\n" +
-	"\x12puzzle_bonus_beans\x18\f \x01(\x03R\x10puzzleBonusBeans\"/\n" +
+	"\x12puzzle_bonus_beans\x18\f \x01(\x03R\x10puzzleBonusBeans\x12\x1b\n" +
+	"\tpot_beans\x18\r \x01(\x03R\bpotBeans\"/\n" +
 	"\aPingReq\x12$\n" +
 	"\x0eclient_unix_ms\x18\x01 \x01(\x03R\fclientUnixMs\"V\n" +
 	"\bPongResp\x12$\n" +

@@ -111,6 +111,7 @@ message OpenHandNotify {
   int32 seat_index = 2;
   repeated uint32 cards = 3;
   int32 multiplier = 4;
+  int64 pot_beans = 5;
 }
 
 message ReadyReq {
@@ -190,6 +191,7 @@ message TableSnapshotNotify {
   bool is_spectator = 21;
   string puzzle_id = 22;
   int32 spectator_count = 23;
+  int64 pot_beans = 24;
 }
 
 message DealCardsNotify {
@@ -238,6 +240,7 @@ message PlayCardsNotify {
   int32 next_turn_seat = 8;
   bool is_new_trick = 9;
   int64 turn_deadline_unix_ms = 10;
+  int64 pot_beans = 11;
 }
 
 message SeatSettleResult {
@@ -253,6 +256,7 @@ message SeatSettleResult {
   string new_rank_title = 10;
   int32 rank_points = 11;
   int32 win_streak = 12;
+  int64 pot_bonus_beans = 13;
 }
 
 message RoundSettleNotify {
@@ -268,6 +272,7 @@ message RoundSettleNotify {
   repeated SeatSettleResult results = 10;
   string puzzle_id = 11;
   int64 puzzle_bonus_beans = 12;
+  int64 pot_beans = 13;
 }
 
 message PingReq {

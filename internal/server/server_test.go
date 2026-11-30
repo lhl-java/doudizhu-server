@@ -649,6 +649,21 @@ func TestOpenHandSpectatePuzzlesAndEconomy(t *testing.T) {
 	if len(nsr.GetSnapshot().GetSeats()) == 0 || nsr.GetSnapshot().GetSeats()[0].GetRankTitle() == "" {
 		t.Fatalf("expected non-empty Daoist rank_title on seat, got %+v", nsr.GetSnapshot().GetSeats())
 	}
+
+	// Fill bots on Tier 4 No-Shuffle table and verify Treasure Bowl (聚宝盆) accumulates on Open-Hand
+	if err := wsNS.Send(&pb.FillBotsReq{}); err != nil {
+		t.Fatalf("fill bots send: %v", err)
+	}
+	_ = readUntil(t, wsNS, "doudizhu.DealCardsNotify")
+	if err := wsNS.Send(&pb.OpenHandReq{}); err != nil {
+		t.Fatalf("open hand send: %v", err)
+	}
+	nsOhf := readUntil(t, wsNS, "doudizhu.OpenHandNotify")
+	var nsOhn pb.OpenHandNotify
+	_ = proto.Unmarshal(nsOhf.Payload, &nsOhn)
+	if nsOhn.GetPotBeans() < 300 {
+		t.Fatalf("expected Treasure Bowl pot_beans >= 300 after open-hand on base-300 table, got %d", nsOhn.GetPotBeans())
+	}
 }
 
 
