@@ -44,6 +44,9 @@ type PlayerRecord struct {
 	JourneyClaimedFree    []int             `json:"journey_claimed_free,omitempty"`
 	JourneyClaimedDeluxe  []int             `json:"journey_claimed_deluxe,omitempty"`
 	VoluntaryAdClaimCount int               `json:"voluntary_ad_claim_count"`
+	TournamentTickets     int64             `json:"tournament_tickets"`
+	MasterPoints          int               `json:"master_points"`
+	TournamentTitles      int               `json:"tournament_titles"`
 	ClaimedTaskDates      map[string]string `json:"claimed_task_dates,omitempty"`
 	ClearedPuzzles        []string          `json:"cleared_puzzles,omitempty"`
 	DailyGamesDate        string            `json:"daily_games_date,omitempty"`
@@ -93,6 +96,7 @@ type ShopItem struct {
 	Name             string `json:"name"`
 	Description      string `json:"description"`
 	PriceBeans       int64  `json:"price_beans"`
+	PriceTickets     int64  `json:"price_tickets"`
 	PriceCents       int    `json:"price_cents"`
 	PlatformScope    string `json:"platform_scope"` // all / minigame_mobile / pc_console
 	ZeroStatCosmetic bool   `json:"zero_stat_cosmetic"`
@@ -564,8 +568,81 @@ func (s *Store) ListShop(playerID uint64) []ShopItem {
 	items := DefaultShopCatalog()
 	for i := range items {
 		items[i].Owned = isShopItemOwnedLocked(p, items[i])
+		if items[i].PriceBeans > 0 && items[i].PriceTickets == 0 {
+			tk := items[i].PriceBeans / 40
+			if tk < 20 {
+				tk = 20
+			}
+			items[i].PriceTickets = tk
+		}
 	}
 	return items
+}
+
+// RecordTournamentAward credits persistent Tournament Tickets (仙门奖券/福卡), Master Points (大师分),
+// champion counter, and syncs final beans after a tournament cashout, elimination floor payout, or championship.
+func (s *Store) RecordTournamentAward(playerID uint64, nickname string, finalBeans int64, addTickets int64, addMasterPoints int, isChampion bool) PlayerRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.ensurePlayerLocked(playerID, finalBeans)
+	if nickname != "" {
+		p.Nickname = nickname
+	}
+	if finalBeans >= 0 {
+		p.Beans = finalBeans
+	}
+	if addTickets > 0 {
+		p.TournamentTickets += addTickets
+	}
+	if addMasterPoints > 0 {
+		p.MasterPoints += addMasterPoints
+	}
+	if isChampion {
+		p.TournamentTitles++
+	}
+	_ = s.persistLocked()
+	return clonePlayer(p)
+}
+
+// RedeemShopWithTickets lets players redeem zero-stat pure cosmetics & room themes for FREE using Tournament Tickets!
+func (s *Store) RedeemShopWithTickets(playerID uint64, itemID string) (ShopItem, PlayerRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.ensurePlayerLocked(playerID, s.defaultBeans)
+
+	var found *ShopItem
+	for _, it := range DefaultShopCatalog() {
+		if it.ItemID == itemID || it.TargetID == itemID {
+			copyIt := it
+			if copyIt.PriceBeans > 0 && copyIt.PriceTickets == 0 {
+				tk := copyIt.PriceBeans / 40
+				if tk < 20 {
+					tk = 20
+				}
+				copyIt.PriceTickets = tk
+			}
+			found = &copyIt
+			break
+		}
+	}
+	if found == nil {
+		return ShopItem{}, clonePlayer(p), errors.New("商品不存在")
+	}
+	if isShopItemOwnedLocked(p, *found) {
+		found.Owned = true
+		return *found, clonePlayer(p), errors.New("已拥有该外观")
+	}
+	if found.PriceTickets <= 0 {
+		return *found, clonePlayer(p), errors.New("该商品不支持奖券兑换")
+	}
+	if p.TournamentTickets < found.PriceTickets {
+		return *found, clonePlayer(p), fmt.Errorf("仙门奖券不足（需要 %d 券，当前 %d 券）", found.PriceTickets, p.TournamentTickets)
+	}
+	p.TournamentTickets -= found.PriceTickets
+	grantShopItemLocked(p, *found)
+	found.Owned = true
+	_ = s.persistLocked()
+	return *found, clonePlayer(p), nil
 }
 
 func (s *Store) BuyShopItem(playerID uint64, itemID string) (ShopItem, PlayerRecord, error) {

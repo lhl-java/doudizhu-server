@@ -228,6 +228,10 @@ message TableSnapshotNotify {
   string tournament_id = 33;
   string shared_table_theme = 34;       // 多人房间共享牌桌主题（任一玩家装备即全桌共享）
   string shared_theme_owner = 35;       // 触发房间视觉共享的道友昵称
+  int32 tournament_stage = 36;          // 大奖赛/闯关赛当前轮次（1..total_stages）
+  int32 tournament_total_stages = 37;   // 大奖赛/闯关赛总轮次（3轮晋级 / 5关闯关）
+  string tournament_stage_name = 38;    // 轮次名（初赛/复赛/决赛/第N关）
+  int32 tournament_stage_mult = 39;     // 当前轮次底分与奖池翻倍倍率（1/2/4/8/16）
 }
 
 message DealCardsNotify {
@@ -318,6 +322,17 @@ message RoundSettleNotify {
   int64 pot_beans = 13;
   string tournament_id = 14;
   int64 tournament_prize_beans = 15;
+  int32 tournament_stage = 16;
+  int32 tournament_total_stages = 17;
+  string tournament_stage_name = 18;
+  int32 tournament_stage_mult = 19;
+  bool tournament_can_advance = 20;     // 晋级成功且还有下一轮（可选晋级再×2 或 见好就收）
+  bool tournament_is_champion = 21;     // 已通关最终决赛夺冠
+  int64 tournament_pending_beans = 22;  // 当前累计已锁定的欢乐豆奖池
+  int64 tournament_pending_tickets = 23;// 当前累计已锁定的仙门奖券（福卡）
+  int32 tournament_pending_master_pts = 24; // 当前累计赛事大师分
+  int64 tournament_guaranteed_beans = 25;   // 下一轮若失利仍可带走的晋级保底豆
+  int64 tournament_guaranteed_tickets = 26; // 下一轮若失利仍可带走的晋级保底奖券
 }
 
 message PingReq {

@@ -120,11 +120,15 @@ type Table struct {
 	RoomCode        string
 	Mode            pb.RoomMode
 	TierID          uint32
-	PuzzleID        string
-	PuzzleReward    int64
-	TournamentID    string
-	TournamentPrize int64
-	RoundNo         uint32
+	PuzzleID              string
+	PuzzleReward          int64
+	TournamentID          string
+	TournamentPrize       int64
+	TournamentStage       int32
+	TournamentTotalStages int32
+	TournamentStageName   string
+	TournamentStageMult   int32
+	RoundNo               uint32
 	Phase           pb.TablePhase
 	BaseScore       int64
 	Multiplier      int32
@@ -156,24 +160,25 @@ type Table struct {
 	Seats           [3]*Seat
 	Spectators      map[ClientSink]uint64
 	timing          TimingConfig
-	bridge          platform.Bridge
-	st              *store.Store
-	onTourneyWin    func(tournamentID string, winnerID uint64, winnerNick string, prize int64)
+	bridge            platform.Bridge
+	st                *store.Store
+	onTourneyStageEnd func(ctx context.Context, tableID uint64, roundNo uint32, tournamentID string, stage int32, playerID uint64, nickname string, isWinner bool, isBot bool) TourneyStageOutcome
 }
 
 type Manager struct {
-	mu           sync.Mutex
-	nextTableID  uint64
-	nextBotID    uint64
-	tables       map[uint64]*Table
-	byRoomCode   map[string]uint64
-	playerTable  map[uint64]uint64
-	tiers        map[uint32]TierConfig
-	timing       TimingConfig
-	bridge          platform.Bridge
-	st              *store.Store
-	deckSeedNext    int64
-	tourneyChamps   []TournamentChampion
+	mu            sync.Mutex
+	nextTableID   uint64
+	nextBotID     uint64
+	tables        map[uint64]*Table
+	byRoomCode    map[string]uint64
+	playerTable   map[uint64]uint64
+	tiers         map[uint32]TierConfig
+	timing        TimingConfig
+	bridge        platform.Bridge
+	st            *store.Store
+	deckSeedNext  int64
+	tourneyChamps []TournamentChampion
+	tourneyRuns   map[uint64]*TournamentRun
 }
 
 func NewManager(bridge platform.Bridge) *Manager {
@@ -199,6 +204,7 @@ func NewManagerWithStore(bridge platform.Bridge, st *store.Store) *Manager {
 		timing:      DefaultTimingConfig(),
 		bridge:      bridge,
 		st:          st,
+		tourneyRuns: make(map[uint64]*TournamentRun),
 	}
 }
 
@@ -405,10 +411,10 @@ func (m *Manager) newTableLocked(mode pb.RoomMode, tierID uint32, baseScore int6
 		DiLaiziRank:     -1,
 		DeckSeed:        seed,
 		Spectators:      make(map[ClientSink]uint64),
-		timing:          m.timing,
-		bridge:          m.bridge,
-		st:              m.st,
-		onTourneyWin:    m.recordTournamentChampion,
+		timing:            m.timing,
+		bridge:            m.bridge,
+		st:                m.st,
+		onTourneyStageEnd: m.handleTournamentStageEnd,
 	}
 	m.tables[id] = tbl
 	if roomCode != "" {
@@ -1626,6 +1632,7 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 	unitDelta := t.BaseScore * int64(t.Multiplier)
 	results := make([]*pb.SeatSettleResult, 0, capSeats)
 	replaySeats := make([]store.ReplaySeatSummary, 0, capSeats)
+	seatTourneyOutcomes := make(map[int32]TourneyStageOutcome, capSeats)
 
 	for i := int32(0); i < capSeats; i++ {
 		s := t.Seats[i]
@@ -1636,7 +1643,6 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		isWinner := (landlordWon && isLandlord) || (!landlordWon && !isLandlord)
 		var delta int64
 		var potBonus int64
-		var tourneyBonus int64
 		if t.Mode == pb.RoomMode_ROOM_MODE_PUZZLE {
 			if i == 0 && landlordWon {
 				delta = puzzleBonus
@@ -1663,14 +1669,6 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 				delta = unitDelta
 				potBonus = t.PotBeans / 2
 			}
-		}
-		if t.TournamentID != "" && t.TournamentPrize > 0 && isWinner {
-			if capSeats == 2 || landlordWon {
-				tourneyBonus = t.TournamentPrize
-			} else {
-				tourneyBonus = t.TournamentPrize / 2
-			}
-			potBonus += tourneyBonus
 		}
 		totalDelta := delta + potBonus
 
@@ -1711,8 +1709,14 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 			}
 		}
 
-		if tourneyBonus > 0 && i == winnerSeat && t.onTourneyWin != nil {
-			t.onTourneyWin(t.TournamentID, s.PlayerID, s.Nickname, tourneyBonus)
+		if t.TournamentID != "" && t.onTourneyStageEnd != nil {
+			out := t.onTourneyStageEnd(ctx, t.ID, t.RoundNo, t.TournamentID, t.TournamentStage, s.PlayerID, s.Nickname, isWinner, s.IsBot)
+			seatTourneyOutcomes[i] = out
+			if !s.IsBot && out.ImmediateBeans > 0 {
+				p := t.st.GetPlayer(s.PlayerID)
+				s.Beans = p.Beans
+				potBonus += out.ImmediateBeans
+			}
 		}
 
 		results = append(results, &pb.SeatSettleResult{
@@ -1753,23 +1757,54 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		Actions:         append([]store.ReplayAction(nil), t.ReplayActions...),
 	})
 
-	t.broadcastLocked(&pb.RoundSettleNotify{
-		TableId:              t.ID,
-		RoundNo:              t.RoundNo,
-		LandlordWon:          landlordWon,
-		Spring:               spring,
-		AntiSpring:           antiSpring,
-		BombCount:            t.BombCount,
-		RocketCount:          t.RocketCount,
-		BaseScore:            t.BaseScore,
-		FinalMultiplier:      t.Multiplier,
-		Results:              results,
-		PuzzleId:             t.PuzzleID,
-		PuzzleBonusBeans:     puzzleBonus,
-		PotBeans:             t.PotBeans,
-		TournamentId:         t.TournamentID,
-		TournamentPrizeBeans: t.TournamentPrize,
-	})
+	baseNotify := &pb.RoundSettleNotify{
+		TableId:               t.ID,
+		RoundNo:               t.RoundNo,
+		LandlordWon:           landlordWon,
+		Spring:                spring,
+		AntiSpring:            antiSpring,
+		BombCount:             t.BombCount,
+		RocketCount:           t.RocketCount,
+		BaseScore:             t.BaseScore,
+		FinalMultiplier:       t.Multiplier,
+		Results:               results,
+		PuzzleId:              t.PuzzleID,
+		PuzzleBonusBeans:      puzzleBonus,
+		PotBeans:              t.PotBeans,
+		TournamentId:          t.TournamentID,
+		TournamentPrizeBeans:  t.TournamentPrize,
+		TournamentStage:       t.TournamentStage,
+		TournamentTotalStages: t.TournamentTotalStages,
+		TournamentStageName:   t.TournamentStageName,
+		TournamentStageMult:   t.TournamentStageMult,
+	}
+
+	if t.TournamentID == "" {
+		t.broadcastLocked(baseNotify)
+		return
+	}
+
+	// Send personalized tournament promotion / cashout / champion outcome to each seat!
+	for i := int32(0); i < capSeats; i++ {
+		s := t.Seats[i]
+		if s == nil || s.Sink == nil {
+			continue
+		}
+		perSeat := proto.Clone(baseNotify).(*pb.RoundSettleNotify)
+		if out, ok := seatTourneyOutcomes[i]; ok {
+			perSeat.TournamentCanAdvance = out.CanAdvance
+			perSeat.TournamentIsChampion = out.IsChampion
+			perSeat.TournamentPendingBeans = out.PendingBeans
+			perSeat.TournamentPendingTickets = out.PendingTickets
+			perSeat.TournamentPendingMasterPts = out.PendingMasterPts
+			perSeat.TournamentGuaranteedBeans = out.GuaranteedBeans
+			perSeat.TournamentGuaranteedTickets = out.GuaranteedTickets
+		}
+		_ = s.Sink.Send(perSeat)
+	}
+	for sp := range t.Spectators {
+		_ = sp.Send(baseNotify)
+	}
 }
 
 func (t *Table) freeSeatLocked() int32 {
@@ -1903,9 +1938,13 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 		GrabCount:          t.GrabCount,
 		GrabCallerSeat:     t.GrabCallerSeat,
 		MySwapSubmitted:    mySwapSubmitted,
-		TournamentId:       t.TournamentID,
-		SharedTableTheme:   sharedTheme,
-		SharedThemeOwner:   sharedOwner,
+		TournamentId:          t.TournamentID,
+		TournamentStage:       t.TournamentStage,
+		TournamentTotalStages: t.TournamentTotalStages,
+		TournamentStageName:   t.TournamentStageName,
+		TournamentStageMult:   t.TournamentStageMult,
+		SharedTableTheme:      sharedTheme,
+		SharedThemeOwner:      sharedOwner,
 	}
 	if t.LandlordSeat >= 0 && len(t.BottomCards) > 0 {
 		snap.BottomCards = append([]uint32(nil), t.BottomCards...)

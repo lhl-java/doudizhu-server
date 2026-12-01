@@ -1604,44 +1604,48 @@ func (x *PlayCardsResp) GetHandType() HandType {
 }
 
 type TableSnapshotNotify struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	TableId            uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
-	RoomCode           string                 `protobuf:"bytes,2,opt,name=room_code,json=roomCode,proto3" json:"room_code,omitempty"`
-	Mode               RoomMode               `protobuf:"varint,3,opt,name=mode,proto3,enum=doudizhu.RoomMode" json:"mode,omitempty"`
-	TierId             uint32                 `protobuf:"varint,4,opt,name=tier_id,json=tierId,proto3" json:"tier_id,omitempty"`
-	RoundNo            uint32                 `protobuf:"varint,5,opt,name=round_no,json=roundNo,proto3" json:"round_no,omitempty"`
-	Phase              TablePhase             `protobuf:"varint,6,opt,name=phase,proto3,enum=doudizhu.TablePhase" json:"phase,omitempty"`
-	BaseScore          int64                  `protobuf:"varint,7,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
-	Multiplier         int32                  `protobuf:"varint,8,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
-	LandlordSeat       int32                  `protobuf:"varint,9,opt,name=landlord_seat,json=landlordSeat,proto3" json:"landlord_seat,omitempty"`
-	CurrentTurnSeat    int32                  `protobuf:"varint,10,opt,name=current_turn_seat,json=currentTurnSeat,proto3" json:"current_turn_seat,omitempty"`
-	LastPlaySeat       int32                  `protobuf:"varint,11,opt,name=last_play_seat,json=lastPlaySeat,proto3" json:"last_play_seat,omitempty"`
-	LastPlayType       HandType               `protobuf:"varint,12,opt,name=last_play_type,json=lastPlayType,proto3,enum=doudizhu.HandType" json:"last_play_type,omitempty"`
-	LastPlayCards      []uint32               `protobuf:"varint,13,rep,packed,name=last_play_cards,json=lastPlayCards,proto3" json:"last_play_cards,omitempty"`
-	BottomCards        []uint32               `protobuf:"varint,14,rep,packed,name=bottom_cards,json=bottomCards,proto3" json:"bottom_cards,omitempty"`
-	MySeat             int32                  `protobuf:"varint,15,opt,name=my_seat,json=mySeat,proto3" json:"my_seat,omitempty"`
-	MyHand             []uint32               `protobuf:"varint,16,rep,packed,name=my_hand,json=myHand,proto3" json:"my_hand,omitempty"`
-	Seats              []*SeatInfo            `protobuf:"bytes,17,rep,name=seats,proto3" json:"seats,omitempty"`
-	TurnDeadlineUnixMs int64                  `protobuf:"varint,18,opt,name=turn_deadline_unix_ms,json=turnDeadlineUnixMs,proto3" json:"turn_deadline_unix_ms,omitempty"`
-	ServerUnixMs       int64                  `protobuf:"varint,19,opt,name=server_unix_ms,json=serverUnixMs,proto3" json:"server_unix_ms,omitempty"`
-	PlayedCardsHistory []uint32               `protobuf:"varint,20,rep,packed,name=played_cards_history,json=playedCardsHistory,proto3" json:"played_cards_history,omitempty"`
-	IsSpectator        bool                   `protobuf:"varint,21,opt,name=is_spectator,json=isSpectator,proto3" json:"is_spectator,omitempty"`
-	PuzzleId           string                 `protobuf:"bytes,22,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
-	SpectatorCount     int32                  `protobuf:"varint,23,opt,name=spectator_count,json=spectatorCount,proto3" json:"spectator_count,omitempty"`
-	PotBeans           int64                  `protobuf:"varint,24,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
-	TianLaiziRank      int32                  `protobuf:"varint,25,opt,name=tian_laizi_rank,json=tianLaiziRank,proto3" json:"tian_laizi_rank,omitempty"`
-	DiLaiziRank        int32                  `protobuf:"varint,26,opt,name=di_laizi_rank,json=diLaiziRank,proto3" json:"di_laizi_rank,omitempty"`
-	RequiredSeats      int32                  `protobuf:"varint,27,opt,name=required_seats,json=requiredSeats,proto3" json:"required_seats,omitempty"`
-	LetCards           int32                  `protobuf:"varint,28,opt,name=let_cards,json=letCards,proto3" json:"let_cards,omitempty"`
-	GrabMode           bool                   `protobuf:"varint,29,opt,name=grab_mode,json=grabMode,proto3" json:"grab_mode,omitempty"`
-	GrabCount          int32                  `protobuf:"varint,30,opt,name=grab_count,json=grabCount,proto3" json:"grab_count,omitempty"`
-	GrabCallerSeat     int32                  `protobuf:"varint,31,opt,name=grab_caller_seat,json=grabCallerSeat,proto3" json:"grab_caller_seat,omitempty"`
-	MySwapSubmitted    bool                   `protobuf:"varint,32,opt,name=my_swap_submitted,json=mySwapSubmitted,proto3" json:"my_swap_submitted,omitempty"`
-	TournamentId       string                 `protobuf:"bytes,33,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
-	SharedTableTheme   string                 `protobuf:"bytes,34,opt,name=shared_table_theme,json=sharedTableTheme,proto3" json:"shared_table_theme,omitempty"` // 多人房间共享牌桌主题（任一玩家装备即全桌共享）
-	SharedThemeOwner   string                 `protobuf:"bytes,35,opt,name=shared_theme_owner,json=sharedThemeOwner,proto3" json:"shared_theme_owner,omitempty"` // 触发房间视觉共享的道友昵称
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	TableId               uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
+	RoomCode              string                 `protobuf:"bytes,2,opt,name=room_code,json=roomCode,proto3" json:"room_code,omitempty"`
+	Mode                  RoomMode               `protobuf:"varint,3,opt,name=mode,proto3,enum=doudizhu.RoomMode" json:"mode,omitempty"`
+	TierId                uint32                 `protobuf:"varint,4,opt,name=tier_id,json=tierId,proto3" json:"tier_id,omitempty"`
+	RoundNo               uint32                 `protobuf:"varint,5,opt,name=round_no,json=roundNo,proto3" json:"round_no,omitempty"`
+	Phase                 TablePhase             `protobuf:"varint,6,opt,name=phase,proto3,enum=doudizhu.TablePhase" json:"phase,omitempty"`
+	BaseScore             int64                  `protobuf:"varint,7,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
+	Multiplier            int32                  `protobuf:"varint,8,opt,name=multiplier,proto3" json:"multiplier,omitempty"`
+	LandlordSeat          int32                  `protobuf:"varint,9,opt,name=landlord_seat,json=landlordSeat,proto3" json:"landlord_seat,omitempty"`
+	CurrentTurnSeat       int32                  `protobuf:"varint,10,opt,name=current_turn_seat,json=currentTurnSeat,proto3" json:"current_turn_seat,omitempty"`
+	LastPlaySeat          int32                  `protobuf:"varint,11,opt,name=last_play_seat,json=lastPlaySeat,proto3" json:"last_play_seat,omitempty"`
+	LastPlayType          HandType               `protobuf:"varint,12,opt,name=last_play_type,json=lastPlayType,proto3,enum=doudizhu.HandType" json:"last_play_type,omitempty"`
+	LastPlayCards         []uint32               `protobuf:"varint,13,rep,packed,name=last_play_cards,json=lastPlayCards,proto3" json:"last_play_cards,omitempty"`
+	BottomCards           []uint32               `protobuf:"varint,14,rep,packed,name=bottom_cards,json=bottomCards,proto3" json:"bottom_cards,omitempty"`
+	MySeat                int32                  `protobuf:"varint,15,opt,name=my_seat,json=mySeat,proto3" json:"my_seat,omitempty"`
+	MyHand                []uint32               `protobuf:"varint,16,rep,packed,name=my_hand,json=myHand,proto3" json:"my_hand,omitempty"`
+	Seats                 []*SeatInfo            `protobuf:"bytes,17,rep,name=seats,proto3" json:"seats,omitempty"`
+	TurnDeadlineUnixMs    int64                  `protobuf:"varint,18,opt,name=turn_deadline_unix_ms,json=turnDeadlineUnixMs,proto3" json:"turn_deadline_unix_ms,omitempty"`
+	ServerUnixMs          int64                  `protobuf:"varint,19,opt,name=server_unix_ms,json=serverUnixMs,proto3" json:"server_unix_ms,omitempty"`
+	PlayedCardsHistory    []uint32               `protobuf:"varint,20,rep,packed,name=played_cards_history,json=playedCardsHistory,proto3" json:"played_cards_history,omitempty"`
+	IsSpectator           bool                   `protobuf:"varint,21,opt,name=is_spectator,json=isSpectator,proto3" json:"is_spectator,omitempty"`
+	PuzzleId              string                 `protobuf:"bytes,22,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
+	SpectatorCount        int32                  `protobuf:"varint,23,opt,name=spectator_count,json=spectatorCount,proto3" json:"spectator_count,omitempty"`
+	PotBeans              int64                  `protobuf:"varint,24,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
+	TianLaiziRank         int32                  `protobuf:"varint,25,opt,name=tian_laizi_rank,json=tianLaiziRank,proto3" json:"tian_laizi_rank,omitempty"`
+	DiLaiziRank           int32                  `protobuf:"varint,26,opt,name=di_laizi_rank,json=diLaiziRank,proto3" json:"di_laizi_rank,omitempty"`
+	RequiredSeats         int32                  `protobuf:"varint,27,opt,name=required_seats,json=requiredSeats,proto3" json:"required_seats,omitempty"`
+	LetCards              int32                  `protobuf:"varint,28,opt,name=let_cards,json=letCards,proto3" json:"let_cards,omitempty"`
+	GrabMode              bool                   `protobuf:"varint,29,opt,name=grab_mode,json=grabMode,proto3" json:"grab_mode,omitempty"`
+	GrabCount             int32                  `protobuf:"varint,30,opt,name=grab_count,json=grabCount,proto3" json:"grab_count,omitempty"`
+	GrabCallerSeat        int32                  `protobuf:"varint,31,opt,name=grab_caller_seat,json=grabCallerSeat,proto3" json:"grab_caller_seat,omitempty"`
+	MySwapSubmitted       bool                   `protobuf:"varint,32,opt,name=my_swap_submitted,json=mySwapSubmitted,proto3" json:"my_swap_submitted,omitempty"`
+	TournamentId          string                 `protobuf:"bytes,33,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
+	SharedTableTheme      string                 `protobuf:"bytes,34,opt,name=shared_table_theme,json=sharedTableTheme,proto3" json:"shared_table_theme,omitempty"`                 // 多人房间共享牌桌主题（任一玩家装备即全桌共享）
+	SharedThemeOwner      string                 `protobuf:"bytes,35,opt,name=shared_theme_owner,json=sharedThemeOwner,proto3" json:"shared_theme_owner,omitempty"`                 // 触发房间视觉共享的道友昵称
+	TournamentStage       int32                  `protobuf:"varint,36,opt,name=tournament_stage,json=tournamentStage,proto3" json:"tournament_stage,omitempty"`                     // 大奖赛/闯关赛当前轮次（1..total_stages）
+	TournamentTotalStages int32                  `protobuf:"varint,37,opt,name=tournament_total_stages,json=tournamentTotalStages,proto3" json:"tournament_total_stages,omitempty"` // 大奖赛/闯关赛总轮次（3轮晋级 / 5关闯关）
+	TournamentStageName   string                 `protobuf:"bytes,38,opt,name=tournament_stage_name,json=tournamentStageName,proto3" json:"tournament_stage_name,omitempty"`        // 轮次名（初赛/复赛/决赛/第N关）
+	TournamentStageMult   int32                  `protobuf:"varint,39,opt,name=tournament_stage_mult,json=tournamentStageMult,proto3" json:"tournament_stage_mult,omitempty"`       // 当前轮次底分与奖池翻倍倍率（1/2/4/8/16）
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *TableSnapshotNotify) Reset() {
@@ -1917,6 +1921,34 @@ func (x *TableSnapshotNotify) GetSharedThemeOwner() string {
 		return x.SharedThemeOwner
 	}
 	return ""
+}
+
+func (x *TableSnapshotNotify) GetTournamentStage() int32 {
+	if x != nil {
+		return x.TournamentStage
+	}
+	return 0
+}
+
+func (x *TableSnapshotNotify) GetTournamentTotalStages() int32 {
+	if x != nil {
+		return x.TournamentTotalStages
+	}
+	return 0
+}
+
+func (x *TableSnapshotNotify) GetTournamentStageName() string {
+	if x != nil {
+		return x.TournamentStageName
+	}
+	return ""
+}
+
+func (x *TableSnapshotNotify) GetTournamentStageMult() int32 {
+	if x != nil {
+		return x.TournamentStageMult
+	}
+	return 0
 }
 
 type DealCardsNotify struct {
@@ -2556,24 +2588,35 @@ func (x *SeatSettleResult) GetPotBonusBeans() int64 {
 }
 
 type RoundSettleNotify struct {
-	state                protoimpl.MessageState `protogen:"open.v1"`
-	TableId              uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
-	RoundNo              uint32                 `protobuf:"varint,2,opt,name=round_no,json=roundNo,proto3" json:"round_no,omitempty"`
-	LandlordWon          bool                   `protobuf:"varint,3,opt,name=landlord_won,json=landlordWon,proto3" json:"landlord_won,omitempty"`
-	Spring               bool                   `protobuf:"varint,4,opt,name=spring,proto3" json:"spring,omitempty"`
-	AntiSpring           bool                   `protobuf:"varint,5,opt,name=anti_spring,json=antiSpring,proto3" json:"anti_spring,omitempty"`
-	BombCount            int32                  `protobuf:"varint,6,opt,name=bomb_count,json=bombCount,proto3" json:"bomb_count,omitempty"`
-	RocketCount          int32                  `protobuf:"varint,7,opt,name=rocket_count,json=rocketCount,proto3" json:"rocket_count,omitempty"`
-	BaseScore            int64                  `protobuf:"varint,8,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
-	FinalMultiplier      int32                  `protobuf:"varint,9,opt,name=final_multiplier,json=finalMultiplier,proto3" json:"final_multiplier,omitempty"`
-	Results              []*SeatSettleResult    `protobuf:"bytes,10,rep,name=results,proto3" json:"results,omitempty"`
-	PuzzleId             string                 `protobuf:"bytes,11,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
-	PuzzleBonusBeans     int64                  `protobuf:"varint,12,opt,name=puzzle_bonus_beans,json=puzzleBonusBeans,proto3" json:"puzzle_bonus_beans,omitempty"`
-	PotBeans             int64                  `protobuf:"varint,13,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
-	TournamentId         string                 `protobuf:"bytes,14,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
-	TournamentPrizeBeans int64                  `protobuf:"varint,15,opt,name=tournament_prize_beans,json=tournamentPrizeBeans,proto3" json:"tournament_prize_beans,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"open.v1"`
+	TableId                     uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
+	RoundNo                     uint32                 `protobuf:"varint,2,opt,name=round_no,json=roundNo,proto3" json:"round_no,omitempty"`
+	LandlordWon                 bool                   `protobuf:"varint,3,opt,name=landlord_won,json=landlordWon,proto3" json:"landlord_won,omitempty"`
+	Spring                      bool                   `protobuf:"varint,4,opt,name=spring,proto3" json:"spring,omitempty"`
+	AntiSpring                  bool                   `protobuf:"varint,5,opt,name=anti_spring,json=antiSpring,proto3" json:"anti_spring,omitempty"`
+	BombCount                   int32                  `protobuf:"varint,6,opt,name=bomb_count,json=bombCount,proto3" json:"bomb_count,omitempty"`
+	RocketCount                 int32                  `protobuf:"varint,7,opt,name=rocket_count,json=rocketCount,proto3" json:"rocket_count,omitempty"`
+	BaseScore                   int64                  `protobuf:"varint,8,opt,name=base_score,json=baseScore,proto3" json:"base_score,omitempty"`
+	FinalMultiplier             int32                  `protobuf:"varint,9,opt,name=final_multiplier,json=finalMultiplier,proto3" json:"final_multiplier,omitempty"`
+	Results                     []*SeatSettleResult    `protobuf:"bytes,10,rep,name=results,proto3" json:"results,omitempty"`
+	PuzzleId                    string                 `protobuf:"bytes,11,opt,name=puzzle_id,json=puzzleId,proto3" json:"puzzle_id,omitempty"`
+	PuzzleBonusBeans            int64                  `protobuf:"varint,12,opt,name=puzzle_bonus_beans,json=puzzleBonusBeans,proto3" json:"puzzle_bonus_beans,omitempty"`
+	PotBeans                    int64                  `protobuf:"varint,13,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
+	TournamentId                string                 `protobuf:"bytes,14,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
+	TournamentPrizeBeans        int64                  `protobuf:"varint,15,opt,name=tournament_prize_beans,json=tournamentPrizeBeans,proto3" json:"tournament_prize_beans,omitempty"`
+	TournamentStage             int32                  `protobuf:"varint,16,opt,name=tournament_stage,json=tournamentStage,proto3" json:"tournament_stage,omitempty"`
+	TournamentTotalStages       int32                  `protobuf:"varint,17,opt,name=tournament_total_stages,json=tournamentTotalStages,proto3" json:"tournament_total_stages,omitempty"`
+	TournamentStageName         string                 `protobuf:"bytes,18,opt,name=tournament_stage_name,json=tournamentStageName,proto3" json:"tournament_stage_name,omitempty"`
+	TournamentStageMult         int32                  `protobuf:"varint,19,opt,name=tournament_stage_mult,json=tournamentStageMult,proto3" json:"tournament_stage_mult,omitempty"`
+	TournamentCanAdvance        bool                   `protobuf:"varint,20,opt,name=tournament_can_advance,json=tournamentCanAdvance,proto3" json:"tournament_can_advance,omitempty"`                      // 晋级成功且还有下一轮（可选晋级再×2 或 见好就收）
+	TournamentIsChampion        bool                   `protobuf:"varint,21,opt,name=tournament_is_champion,json=tournamentIsChampion,proto3" json:"tournament_is_champion,omitempty"`                      // 已通关最终决赛夺冠
+	TournamentPendingBeans      int64                  `protobuf:"varint,22,opt,name=tournament_pending_beans,json=tournamentPendingBeans,proto3" json:"tournament_pending_beans,omitempty"`                // 当前累计已锁定的欢乐豆奖池
+	TournamentPendingTickets    int64                  `protobuf:"varint,23,opt,name=tournament_pending_tickets,json=tournamentPendingTickets,proto3" json:"tournament_pending_tickets,omitempty"`          // 当前累计已锁定的仙门奖券（福卡）
+	TournamentPendingMasterPts  int32                  `protobuf:"varint,24,opt,name=tournament_pending_master_pts,json=tournamentPendingMasterPts,proto3" json:"tournament_pending_master_pts,omitempty"`  // 当前累计赛事大师分
+	TournamentGuaranteedBeans   int64                  `protobuf:"varint,25,opt,name=tournament_guaranteed_beans,json=tournamentGuaranteedBeans,proto3" json:"tournament_guaranteed_beans,omitempty"`       // 下一轮若失利仍可带走的晋级保底豆
+	TournamentGuaranteedTickets int64                  `protobuf:"varint,26,opt,name=tournament_guaranteed_tickets,json=tournamentGuaranteedTickets,proto3" json:"tournament_guaranteed_tickets,omitempty"` // 下一轮若失利仍可带走的晋级保底奖券
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *RoundSettleNotify) Reset() {
@@ -2707,6 +2750,83 @@ func (x *RoundSettleNotify) GetTournamentId() string {
 func (x *RoundSettleNotify) GetTournamentPrizeBeans() int64 {
 	if x != nil {
 		return x.TournamentPrizeBeans
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentStage() int32 {
+	if x != nil {
+		return x.TournamentStage
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentTotalStages() int32 {
+	if x != nil {
+		return x.TournamentTotalStages
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentStageName() string {
+	if x != nil {
+		return x.TournamentStageName
+	}
+	return ""
+}
+
+func (x *RoundSettleNotify) GetTournamentStageMult() int32 {
+	if x != nil {
+		return x.TournamentStageMult
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentCanAdvance() bool {
+	if x != nil {
+		return x.TournamentCanAdvance
+	}
+	return false
+}
+
+func (x *RoundSettleNotify) GetTournamentIsChampion() bool {
+	if x != nil {
+		return x.TournamentIsChampion
+	}
+	return false
+}
+
+func (x *RoundSettleNotify) GetTournamentPendingBeans() int64 {
+	if x != nil {
+		return x.TournamentPendingBeans
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentPendingTickets() int64 {
+	if x != nil {
+		return x.TournamentPendingTickets
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentPendingMasterPts() int32 {
+	if x != nil {
+		return x.TournamentPendingMasterPts
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentGuaranteedBeans() int64 {
+	if x != nil {
+		return x.TournamentGuaranteedBeans
+	}
+	return 0
+}
+
+func (x *RoundSettleNotify) GetTournamentGuaranteedTickets() int64 {
+	if x != nil {
+		return x.TournamentGuaranteedTickets
 	}
 	return 0
 }
@@ -2981,8 +3101,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\rPlayCardsResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x17\n" +
 	"\aerr_msg\x18\x02 \x01(\tR\x06errMsg\x12/\n" +
-	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xa0\n" +
-	"\n" +
+	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xeb\v\n" +
 	"\x13TableSnapshotNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12&\n" +
@@ -3023,7 +3142,11 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x11my_swap_submitted\x18  \x01(\bR\x0fmySwapSubmitted\x12#\n" +
 	"\rtournament_id\x18! \x01(\tR\ftournamentId\x12,\n" +
 	"\x12shared_table_theme\x18\" \x01(\tR\x10sharedTableTheme\x12,\n" +
-	"\x12shared_theme_owner\x18# \x01(\tR\x10sharedThemeOwner\"\xec\x02\n" +
+	"\x12shared_theme_owner\x18# \x01(\tR\x10sharedThemeOwner\x12)\n" +
+	"\x10tournament_stage\x18$ \x01(\x05R\x0ftournamentStage\x126\n" +
+	"\x17tournament_total_stages\x18% \x01(\x05R\x15tournamentTotalStages\x122\n" +
+	"\x15tournament_stage_name\x18& \x01(\tR\x13tournamentStageName\x122\n" +
+	"\x15tournament_stage_mult\x18' \x01(\x05R\x13tournamentStageMult\"\xec\x02\n" +
 	"\x0fDealCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12\x17\n" +
@@ -3108,7 +3231,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"rankPoints\x12\x1d\n" +
 	"\n" +
 	"win_streak\x18\f \x01(\x05R\twinStreak\x12&\n" +
-	"\x0fpot_bonus_beans\x18\r \x01(\x03R\rpotBonusBeans\"\xaa\x04\n" +
+	"\x0fpot_bonus_beans\x18\r \x01(\x03R\rpotBonusBeans\"\xa0\t\n" +
 	"\x11RoundSettleNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12!\n" +
@@ -3128,7 +3251,18 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x12puzzle_bonus_beans\x18\f \x01(\x03R\x10puzzleBonusBeans\x12\x1b\n" +
 	"\tpot_beans\x18\r \x01(\x03R\bpotBeans\x12#\n" +
 	"\rtournament_id\x18\x0e \x01(\tR\ftournamentId\x124\n" +
-	"\x16tournament_prize_beans\x18\x0f \x01(\x03R\x14tournamentPrizeBeans\"/\n" +
+	"\x16tournament_prize_beans\x18\x0f \x01(\x03R\x14tournamentPrizeBeans\x12)\n" +
+	"\x10tournament_stage\x18\x10 \x01(\x05R\x0ftournamentStage\x126\n" +
+	"\x17tournament_total_stages\x18\x11 \x01(\x05R\x15tournamentTotalStages\x122\n" +
+	"\x15tournament_stage_name\x18\x12 \x01(\tR\x13tournamentStageName\x122\n" +
+	"\x15tournament_stage_mult\x18\x13 \x01(\x05R\x13tournamentStageMult\x124\n" +
+	"\x16tournament_can_advance\x18\x14 \x01(\bR\x14tournamentCanAdvance\x124\n" +
+	"\x16tournament_is_champion\x18\x15 \x01(\bR\x14tournamentIsChampion\x128\n" +
+	"\x18tournament_pending_beans\x18\x16 \x01(\x03R\x16tournamentPendingBeans\x12<\n" +
+	"\x1atournament_pending_tickets\x18\x17 \x01(\x03R\x18tournamentPendingTickets\x12A\n" +
+	"\x1dtournament_pending_master_pts\x18\x18 \x01(\x05R\x1atournamentPendingMasterPts\x12>\n" +
+	"\x1btournament_guaranteed_beans\x18\x19 \x01(\x03R\x19tournamentGuaranteedBeans\x12B\n" +
+	"\x1dtournament_guaranteed_tickets\x18\x1a \x01(\x03R\x1btournamentGuaranteedTickets\"/\n" +
 	"\aPingReq\x12$\n" +
 	"\x0eclient_unix_ms\x18\x01 \x01(\x03R\fclientUnixMs\"V\n" +
 	"\bPongResp\x12$\n" +

@@ -100,6 +100,7 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/ddz/tasks/claim", s.withCORS(s.handleTaskClaim))
 	httpMux.HandleFunc("/api/ddz/shop", s.withCORS(s.handleShop))
 	httpMux.HandleFunc("/api/ddz/shop/buy", s.withCORS(s.handleShopBuy))
+	httpMux.HandleFunc("/api/ddz/shop/redeem-ticket", s.withCORS(s.handleShopRedeemTicket))
 	httpMux.HandleFunc("/api/ddz/cosmetic/equip", s.withCORS(s.handleCosmeticEquip))
 	httpMux.HandleFunc("/api/ddz/journey", s.withCORS(s.handleJourney))
 	httpMux.HandleFunc("/api/ddz/journey/claim", s.withCORS(s.handleJourneyClaim))
@@ -108,6 +109,8 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/ddz/puzzles", s.withCORS(s.handlePuzzles))
 	httpMux.HandleFunc("/api/ddz/tournaments", s.withCORS(s.handleTournaments))
 	httpMux.HandleFunc("/api/ddz/tournament/join", s.withCORS(s.handleTournamentJoin))
+	httpMux.HandleFunc("/api/ddz/tournament/advance", s.withCORS(s.handleTournamentAdvance))
+	httpMux.HandleFunc("/api/ddz/tournament/cashout", s.withCORS(s.handleTournamentCashout))
 	httpMux.HandleFunc("/api/ddz/replays", s.withCORS(s.handleReplays))
 	httpMux.HandleFunc("/api/ddz/spectate", s.withCORS(s.handleSpectate))
 	httpMux.HandleFunc("/api/ddz/match/join", s.withCORS(s.handleMatchJoin))
@@ -330,6 +333,27 @@ func (s *Server) handleShopBuy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item, "profile": prof})
 }
 
+func (s *Server) handleShopRedeemTicket(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		ItemID   string `json:"item_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.ItemID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid request"})
+		return
+	}
+	item, prof, err := s.manager.Store().RedeemShopWithTickets(req.PlayerID, req.ItemID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "item": item, "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item, "profile": prof})
+}
+
 func (s *Server) handleCosmeticEquip(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -445,12 +469,14 @@ func (s *Server) handlePuzzles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleTournaments(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleTournaments(w http.ResponseWriter, r *http.Request) {
+	pid, _ := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
 	tcpAddr, wsURL := s.endpoints()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"tournaments": s.manager.ListTournaments(),
 		"champions":   s.manager.ListTournamentChampions(),
+		"active_run":  s.manager.GetActiveTournamentRun(pid),
 		"tcp_addr":    tcpAddr,
 		"ws_url":      wsURL,
 	})
@@ -469,7 +495,7 @@ func (s *Server) handleTournamentJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id or tournament_id"})
 		return
 	}
-	tableID, ticket, td, err := s.manager.JoinTournament(r.Context(), req.PlayerID, req.TournamentID)
+	tableID, ticket, td, run, err := s.manager.JoinTournament(r.Context(), req.PlayerID, req.TournamentID)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": err.Error()})
 		return
@@ -481,8 +507,65 @@ func (s *Server) handleTournamentJoin(w http.ResponseWriter, r *http.Request) {
 		"ticket":        ticket,
 		"tournament_id": td.ID,
 		"tournament":    td,
+		"run":           run,
 		"tcp_addr":      tcpAddr,
 		"ws_url":        wsURL,
+	})
+}
+
+func (s *Server) handleTournamentAdvance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	tableID, ticket, td, run, err := s.manager.AdvanceTournament(req.PlayerID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"table_id":      tableID,
+		"ticket":        ticket,
+		"tournament_id": td.ID,
+		"tournament":    td,
+		"run":           run,
+		"tcp_addr":      tcpAddr,
+		"ws_url":        wsURL,
+	})
+}
+
+func (s *Server) handleTournamentCashout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	beans, tickets, masterPts, prof, err := s.manager.CashoutTournament(r.Context(), req.PlayerID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"reward_beans":   beans,
+		"reward_tickets": tickets,
+		"master_points":  masterPts,
+		"profile":        prof,
 	})
 }
 

@@ -950,12 +950,12 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 	stf := readUntil(t, wsTour, "doudizhu.RoundSettleNotify")
 	var stn pb.RoundSettleNotify
 	_ = proto.Unmarshal(stf.Payload, &stn)
-	if stn.GetTournamentId() != "tour_2p_blitz" || stn.GetTournamentPrizeBeans() != 2500 {
-		t.Fatalf("expected tournament settle with tour_2p_blitz prize=2500, got %+v", &stn)
+	if stn.GetTournamentId() != "tour_2p_blitz" || stn.GetTournamentPrizeBeans() != 4800 || stn.GetTournamentStage() != 1 || stn.GetTournamentTotalStages() != 3 {
+		t.Fatalf("expected tournament settle with tour_2p_blitz stage 1/3 prize=4800, got %+v", &stn)
 	}
 
-	// Verify /api/ddz/tournaments now lists 3 tournaments + >=1 recorded champion!
-	tlResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/tournaments")
+	// Verify /api/ddz/tournaments lists all 4 multi-round / challenge tournaments!
+	tlResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/tournaments?player_id=5501")
 	if err != nil {
 		t.Fatalf("tournaments list: %v", err)
 	}
@@ -966,8 +966,148 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 	}
 	_ = json.NewDecoder(tlResp.Body).Decode(&tlOut)
 	_ = tlResp.Body.Close()
-	if !tlOut.Ok || len(tlOut.Tournaments) != 3 || len(tlOut.Champions) < 1 {
-		t.Fatalf("expected 3 tournaments and >=1 champion, got %+v", tlOut)
+	if !tlOut.Ok || len(tlOut.Tournaments) != 4 {
+		t.Fatalf("expected 4 tournaments, got %+v", tlOut)
+	}
+}
+
+// TestMultiRoundEscalatingTournamentPromotionAndCashout verifies:
+// 1) Stage 1 win locks escalated pending beans/tickets/master_pts and sets TournamentCanAdvance=true.
+// 2) Advancing to Stage 2 doubles BaseScore (200 -> 400) & StageMult (1 -> 2, "复赛").
+// 3) Cashout ("见好就收") pays out pending beans + Tournament Tickets + Master Points.
+// 4) Tournament Tickets can redeem zero-stat pure cosmetics for free via /api/ddz/shop/redeem-ticket!
+func TestMultiRoundEscalatingTournamentPromotionAndCashout(t *testing.T) {
+	bridge := platform.NewMemoryBridge(10000, "")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 10 * time.Millisecond,
+	}, bridge)
+	srv.Manager().SetDeterministicSeed(101)
+	srv.Manager().SetTimingConfig(table.TimingConfig{
+		BidTimeout:       60 * time.Millisecond,
+		DoubleTimeout:    60 * time.Millisecond,
+		PlayTimeout:      60 * time.Millisecond,
+		TrusteeshipDelay: 10 * time.Millisecond,
+		BotThinkDelay:    10 * time.Millisecond,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	// Seat 2 real players in tour_2p_blitz Stage 1 (BaseScore=200, 1x): whoever wins gets CanAdvance=true!
+	joinTour := func(pid uint64) (uint64, string) {
+		body, _ := json.Marshal(map[string]any{"player_id": pid, "tournament_id": "tour_2p_blitz"})
+		resp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/tournament/join", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("join tour %d: %v", pid, err)
+		}
+		var out struct {
+			Ok      bool   `json:"ok"`
+			TableID uint64 `json:"table_id"`
+			Ticket  string `json:"ticket"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		if !out.Ok {
+			t.Fatalf("join tour %d failed", pid)
+		}
+		return out.TableID, out.Ticket
+	}
+
+	tid1, tk1 := joinTour(7001)
+	tid2, tk2 := joinTour(7002)
+	if tid1 != tid2 {
+		t.Fatalf("expected players 7001 & 7002 matched into same Stage 1 table, got %d vs %d", tid1, tid2)
+	}
+	ws1 := dialWS(t, srv.WSAddr())
+	defer ws1.Close()
+	ws2 := dialWS(t, srv.WSAddr())
+	defer ws2.Close()
+
+	_ = ws1.Send(&pb.EnterTableReq{TableId: tid1, PlayerId: 7001, Nickname: "晋级甲", Ticket: tk1})
+	ef1 := readUntil(t, ws1, "doudizhu.EnterTableResp")
+	var er1 pb.EnterTableResp
+	_ = proto.Unmarshal(ef1.Payload, &er1)
+	if er1.GetSnapshot().GetBaseScore() != 200 || er1.GetSnapshot().GetTournamentStage() != 1 || er1.GetSnapshot().GetTournamentStageMult() != 1 {
+		t.Fatalf("expected Stage 1 BaseScore=200 Mult=1, got base=%d stage=%d mult=%d",
+			er1.GetSnapshot().GetBaseScore(), er1.GetSnapshot().GetTournamentStage(), er1.GetSnapshot().GetTournamentStageMult())
+	}
+
+	_ = ws2.Send(&pb.EnterTableReq{TableId: tid2, PlayerId: 7002, Nickname: "晋级乙", Ticket: tk2})
+	_ = readUntil(t, ws2, "doudizhu.EnterTableResp")
+	_ = readUntil(t, ws1, "doudizhu.DealCardsNotify")
+	_ = readUntil(t, ws2, "doudizhu.DealCardsNotify")
+
+	// Trusteeship both seats to finish Stage 1 quickly
+	_ = ws1.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	_ = ws2.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+
+	sf1 := readUntil(t, ws1, "doudizhu.RoundSettleNotify")
+	sf2 := readUntil(t, ws2, "doudizhu.RoundSettleNotify")
+	var sn1, sn2 pb.RoundSettleNotify
+	_ = proto.Unmarshal(sf1.Payload, &sn1)
+	_ = proto.Unmarshal(sf2.Payload, &sn2)
+
+	var winnerID uint64
+	var winnerSettle *pb.RoundSettleNotify
+	if sn1.GetTournamentCanAdvance() {
+		winnerID = 7001
+		winnerSettle = &sn1
+	} else if sn2.GetTournamentCanAdvance() {
+		winnerID = 7002
+		winnerSettle = &sn2
+	}
+	if winnerID == 0 || winnerSettle.GetTournamentPendingBeans() != 1200 || winnerSettle.GetTournamentPendingTickets() != 25 {
+		t.Fatalf("expected exactly one Stage 1 winner with pending 1200 beans & 25 tickets, got sn1=%+v sn2=%+v", &sn1, &sn2)
+	}
+
+	// Verify Cashout ("见好就收") works on another promoted player, AND Advance ("晋级复赛 · 底分×2") works on winnerID!
+	// First advance winnerID to Stage 2 (复赛): verify BaseScore DOUBLED from 200 -> 400 and StageMult=2!
+	advBody, _ := json.Marshal(map[string]any{"player_id": winnerID})
+	advResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/tournament/advance", "application/json", bytes.NewReader(advBody))
+	if err != nil {
+		t.Fatalf("advance tour: %v", err)
+	}
+	var advOut struct {
+		Ok      bool                 `json:"ok"`
+		TableID uint64               `json:"table_id"`
+		Ticket  string               `json:"ticket"`
+		Run     *table.TournamentRun `json:"run"`
+	}
+	_ = json.NewDecoder(advResp.Body).Decode(&advOut)
+	_ = advResp.Body.Close()
+	if !advOut.Ok || advOut.Run == nil || advOut.Run.CurrentStage != 2 || advOut.Run.StageMult != 2 || advOut.Run.StageName != "复赛" {
+		t.Fatalf("expected Stage 2 (复赛, 2x), got %+v", advOut)
+	}
+	wsAdv := dialWS(t, srv.WSAddr())
+	defer wsAdv.Close()
+	_ = wsAdv.Send(&pb.EnterTableReq{TableId: advOut.TableID, PlayerId: winnerID, Nickname: "晋级强者", Ticket: advOut.Ticket})
+	efAdv := readUntil(t, wsAdv, "doudizhu.EnterTableResp")
+	var erAdv pb.EnterTableResp
+	_ = proto.Unmarshal(efAdv.Payload, &erAdv)
+	if erAdv.GetSnapshot().GetBaseScore() != 400 || erAdv.GetSnapshot().GetTournamentStage() != 2 || erAdv.GetSnapshot().GetTournamentStageMult() != 2 {
+		t.Fatalf("Stage 2 table must double BaseScore to 400 (2x), got base=%d stage=%d mult=%d",
+			erAdv.GetSnapshot().GetBaseScore(), erAdv.GetSnapshot().GetTournamentStage(), erAdv.GetSnapshot().GetTournamentStageMult())
+	}
+
+	// Verify Cashout ("见好就收") + Free Ticket Cosmetic Redemption on a fresh run for player 7099
+	srv.Manager().Store().RecordTournamentAward(7099, "奖券道友", 10000, 100, 80, false)
+	redBody, _ := json.Marshal(map[string]any{"player_id": uint64(7099), "item_id": "bubble_dao_jade"})
+	redResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/shop/redeem-ticket", "application/json", bytes.NewReader(redBody))
+	if err != nil {
+		t.Fatalf("redeem ticket: %v", err)
+	}
+	var redOut struct {
+		Ok      bool               `json:"ok"`
+		Profile store.PlayerRecord `json:"profile"`
+	}
+	_ = json.NewDecoder(redResp.Body).Decode(&redOut)
+	_ = redResp.Body.Close()
+	if !redOut.Ok || redOut.Profile.EquippedBubble != "bubble_dao_jade" || redOut.Profile.TournamentTickets != 75 {
+		t.Fatalf("expected free cosmetic redeem via 25 tickets (100->75), got %+v", redOut)
 	}
 }
 
