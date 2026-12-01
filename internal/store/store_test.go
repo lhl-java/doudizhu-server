@@ -66,3 +66,70 @@ func TestStorePersistenceSignInTasksShopAndReplays(t *testing.T) {
 		t.Fatalf("reloaded replays mismatch: %+v", replays)
 	}
 }
+
+func TestFairMonetizationEvergreenPassAdFreeAndNonPunishingSignIn(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "fair_state.json")
+	s, err := Open(stateFile, 8000)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+
+	// 1. Non-punishing cumulative check-in: skipping 20 days does NOT reset progress back to 1!
+	day1 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	day21 := day1.AddDate(0, 0, 20)
+	st1, _, _, err := s.ClaimSignIn(2001, day1)
+	if err != nil || st1 != 1 {
+		t.Fatalf("day1 sign-in: st=%d err=%v", st1, err)
+	}
+	st2, _, _, err := s.ClaimSignIn(2001, day21)
+	if err != nil || st2 != 2 {
+		t.Fatalf("skipping 20 days must NOT punish/reset sign-in progress, expected 2 got %d (err=%v)", st2, err)
+	}
+
+	// 2. Evergreen Journey Pass accumulates XP from normal play and NEVER expires
+	s.RecordRoundOutcome(2001, "自在道友", true, 2, 9500) // +30 +20 +30 = 80 XP -> reaches Tier 1 (50 XP)!
+	jp := s.GetJourneyPass(2001)
+	if !jp.NeverExpires || !jp.ZeroPayToWin || jp.XP != 80 || jp.Level != 1 {
+		t.Fatalf("unexpected journey pass state: %+v", jp)
+	}
+	fb, _, jp2, _, err := s.ClaimJourneyMilestone(2001, 1, "free")
+	if err != nil || fb != 1000 || !jp2.Milestones[0].FreeClaimed {
+		t.Fatalf("claim free tier 1 failed: beans=%d err=%v", fb, err)
+	}
+	// Deluxe track requires one-time permanent unlock (no seasonal expiry)
+	if _, _, _, _, err := s.ClaimJourneyMilestone(2001, 1, "deluxe"); err == nil {
+		t.Fatal("deluxe claim must require pass_journey_deluxe unlock")
+	}
+	if _, _, err := s.UnlockPlatformProduct(2001, "pass_journey_deluxe", "steam", "rcpt_pass_01"); err != nil {
+		t.Fatalf("unlock pass_journey_deluxe: %v", err)
+	}
+	db, granted, jp3, prof, err := s.ClaimJourneyMilestone(2001, 1, "deluxe")
+	if err != nil || db != 1500 || granted == "" || !jp3.Milestones[0].DeluxeClaimed || !containsString(prof.OwnedFrames, "frame_dao_lotus") {
+		t.Fatalf("claim deluxe tier 1 failed: beans=%d granted=%s err=%v", db, granted, err)
+	}
+
+	// 3. Voluntary rewarded bonus & Permanent Ad-Free Card
+	if _, _, _, err := s.ClaimVoluntaryRewardedBonus(2001, "lobby_bonus", false); err == nil {
+		t.Fatal("must not grant ad bonus without voluntary ad completion or ad-free card")
+	}
+	if _, _, err := s.UnlockPlatformProduct(2001, "perk_ad_free", "wx", "rcpt_adfree_01"); err != nil {
+		t.Fatalf("unlock perk_ad_free: %v", err)
+	}
+	bonus, skipped, prof2, err := s.ClaimVoluntaryRewardedBonus(2001, "lobby_bonus", false)
+	if err != nil || bonus != 600 || !skipped || !prof2.PermanentAdFree {
+		t.Fatalf("permanent ad-free card must skip ad and grant +600 beans: bonus=%d skipped=%v err=%v", bonus, skipped, err)
+	}
+
+	// 4. Every catalog item enforces ZeroStatCosmetic == true
+	for _, it := range s.ListShop(2001) {
+		if !it.ZeroStatCosmetic {
+			t.Fatalf("Pay-to-Win violation: shop item %s has ZeroStatCosmetic=false", it.ItemID)
+		}
+	}
+
+	// 5. DLC unlock grants curated zero-stat Spring Festival cosmetic bundle including room-shared theme
+	if _, prof3, err := s.UnlockPlatformProduct(2001, "dlc_cny_fortune_pack", "steam", "rcpt_dlc_01"); err != nil || prof3.EquippedTheme != "theme_cny_fortune" {
+		t.Fatalf("dlc unlock failed: theme=%s err=%v", prof3.EquippedTheme, err)
+	}
+}

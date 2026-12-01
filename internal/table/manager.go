@@ -1819,10 +1819,25 @@ func (t *Table) allThreeReadyLocked() bool {
 func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.TableSnapshotNotify {
 	capSeats := t.seatCap()
 	seats := make([]*pb.SeatInfo, 0, capSeats)
+	sharedTheme := ""
+	sharedOwner := ""
 	for i := int32(0); i < capSeats; i++ {
 		s := t.Seats[i]
 		if s == nil {
 			continue
+		}
+		avatarFrame := ""
+		chatBubble := ""
+		if !s.IsBot && t.st != nil {
+			prof := t.st.GetPlayer(s.PlayerID)
+			avatarFrame = prof.EquippedFrame
+			chatBubble = prof.EquippedBubble
+			// Multiplayer room visual sharing: any seated owner of a premium room theme shares it with the whole table!
+			if (prof.EquippedTheme == "theme_cny_fortune" || prof.EquippedTheme == "theme_peach_garden") &&
+				(sharedTheme == "" || prof.EquippedTheme == "theme_cny_fortune") {
+				sharedTheme = prof.EquippedTheme
+				sharedOwner = s.Nickname
+			}
 		}
 		info := &pb.SeatInfo{
 			SeatIndex:       i,
@@ -1845,6 +1860,8 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 			OpenHand:        s.OpenHand,
 			RankTitle:       t.seatRankTitleLocked(s),
 			WinStreak:       t.seatWinStreakLocked(s),
+			AvatarFrameId:   avatarFrame,
+			ChatBubbleId:    chatBubble,
 		}
 		if s.OpenHand {
 			info.OpenHandCards = append([]uint32(nil), s.Hand...)
@@ -1887,6 +1904,8 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 		GrabCallerSeat:     t.GrabCallerSeat,
 		MySwapSubmitted:    mySwapSubmitted,
 		TournamentId:       t.TournamentID,
+		SharedTableTheme:   sharedTheme,
+		SharedThemeOwner:   sharedOwner,
 	}
 	if t.LandlordSeat >= 0 && len(t.BottomCards) > 0 {
 		snap.BottomCards = append([]uint32(nil), t.BottomCards...)

@@ -100,6 +100,11 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/ddz/tasks/claim", s.withCORS(s.handleTaskClaim))
 	httpMux.HandleFunc("/api/ddz/shop", s.withCORS(s.handleShop))
 	httpMux.HandleFunc("/api/ddz/shop/buy", s.withCORS(s.handleShopBuy))
+	httpMux.HandleFunc("/api/ddz/cosmetic/equip", s.withCORS(s.handleCosmeticEquip))
+	httpMux.HandleFunc("/api/ddz/journey", s.withCORS(s.handleJourney))
+	httpMux.HandleFunc("/api/ddz/journey/claim", s.withCORS(s.handleJourneyClaim))
+	httpMux.HandleFunc("/api/ddz/rewarded-bonus", s.withCORS(s.handleRewardedBonus))
+	httpMux.HandleFunc("/api/ddz/monetization/unlock", s.withCORS(s.handleMonetizationUnlock))
 	httpMux.HandleFunc("/api/ddz/puzzles", s.withCORS(s.handlePuzzles))
 	httpMux.HandleFunc("/api/ddz/tournaments", s.withCORS(s.handleTournaments))
 	httpMux.HandleFunc("/api/ddz/tournament/join", s.withCORS(s.handleTournamentJoin))
@@ -318,6 +323,110 @@ func (s *Server) handleShopBuy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, prof, err := s.manager.Store().BuyShopItem(req.PlayerID, req.ItemID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "item": item, "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": item, "profile": prof})
+}
+
+func (s *Server) handleCosmeticEquip(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		Kind     string `json:"kind"`
+		TargetID string `json:"target_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.Kind == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid request"})
+		return
+	}
+	prof, err := s.manager.Store().EquipCosmetic(req.PlayerID, req.Kind, req.TargetID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "profile": prof})
+}
+
+func (s *Server) handleJourney(w http.ResponseWriter, r *http.Request) {
+	pid, err := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
+	if err != nil || pid == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "journey": s.manager.Store().GetJourneyPass(pid)})
+}
+
+func (s *Server) handleJourneyClaim(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		Tier     int    `json:"tier"`
+		Track    string `json:"track"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.Tier <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid request"})
+		return
+	}
+	beans, granted, state, prof, err := s.manager.Store().ClaimJourneyMilestone(req.PlayerID, req.Tier, req.Track)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"reward_beans": beans,
+		"granted_item": granted,
+		"journey":      state,
+		"profile":      prof,
+	})
+}
+
+func (s *Server) handleRewardedBonus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID    uint64 `json:"player_id"`
+		Placement   string `json:"placement"`
+		AdCompleted bool   `json:"ad_completed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	beans, skipped, prof, err := s.manager.Store().ClaimVoluntaryRewardedBonus(req.PlayerID, req.Placement, req.AdCompleted)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "skipped_ad": skipped, "profile": prof})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reward_beans": beans, "skipped_ad": skipped, "profile": prof})
+}
+
+func (s *Server) handleMonetizationUnlock(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID     uint64 `json:"player_id"`
+		ProductID    string `json:"product_id"`
+		Channel      string `json:"channel"`
+		ReceiptToken string `json:"receipt_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.ProductID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid request"})
+		return
+	}
+	item, prof, err := s.manager.Store().UnlockPlatformProduct(req.PlayerID, req.ProductID, req.Channel, req.ReceiptToken)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "err": err.Error(), "item": item, "profile": prof})
 		return

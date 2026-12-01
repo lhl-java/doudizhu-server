@@ -82,6 +82,8 @@ message SeatInfo {
   repeated uint32 open_hand_cards = 19; // populated only when open_hand == true
   string rank_title = 20;               // 道境段位（炼气境..大乘仙尊）
   int32 win_streak = 21;                // 当前连胜数
+  string avatar_frame_id = 22;          // 纯外观头像框（0数值）
+  string chat_bubble_id = 23;           // 纯外观聊天气泡（0数值）
 }
 
 message EnterTableReq {
@@ -224,6 +226,8 @@ message TableSnapshotNotify {
   int32 grab_caller_seat = 31;
   bool my_swap_submitted = 32;
   string tournament_id = 33;
+  string shared_table_theme = 34;       // 多人房间共享牌桌主题（任一玩家装备即全桌共享）
+  string shared_theme_owner = 35;       // 触发房间视觉共享的道友昵称
 }
 
 message DealCardsNotify {

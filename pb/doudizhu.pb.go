@@ -318,6 +318,8 @@ type SeatInfo struct {
 	OpenHandCards   []uint32               `protobuf:"varint,19,rep,packed,name=open_hand_cards,json=openHandCards,proto3" json:"open_hand_cards,omitempty"` // populated only when open_hand == true
 	RankTitle       string                 `protobuf:"bytes,20,opt,name=rank_title,json=rankTitle,proto3" json:"rank_title,omitempty"`                       // 道境段位（炼气境..大乘仙尊）
 	WinStreak       int32                  `protobuf:"varint,21,opt,name=win_streak,json=winStreak,proto3" json:"win_streak,omitempty"`                      // 当前连胜数
+	AvatarFrameId   string                 `protobuf:"bytes,22,opt,name=avatar_frame_id,json=avatarFrameId,proto3" json:"avatar_frame_id,omitempty"`         // 纯外观头像框（0数值）
+	ChatBubbleId    string                 `protobuf:"bytes,23,opt,name=chat_bubble_id,json=chatBubbleId,proto3" json:"chat_bubble_id,omitempty"`            // 纯外观聊天气泡（0数值）
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -497,6 +499,20 @@ func (x *SeatInfo) GetWinStreak() int32 {
 		return x.WinStreak
 	}
 	return 0
+}
+
+func (x *SeatInfo) GetAvatarFrameId() string {
+	if x != nil {
+		return x.AvatarFrameId
+	}
+	return ""
+}
+
+func (x *SeatInfo) GetChatBubbleId() string {
+	if x != nil {
+		return x.ChatBubbleId
+	}
+	return ""
 }
 
 type EnterTableReq struct {
@@ -1622,6 +1638,8 @@ type TableSnapshotNotify struct {
 	GrabCallerSeat     int32                  `protobuf:"varint,31,opt,name=grab_caller_seat,json=grabCallerSeat,proto3" json:"grab_caller_seat,omitempty"`
 	MySwapSubmitted    bool                   `protobuf:"varint,32,opt,name=my_swap_submitted,json=mySwapSubmitted,proto3" json:"my_swap_submitted,omitempty"`
 	TournamentId       string                 `protobuf:"bytes,33,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
+	SharedTableTheme   string                 `protobuf:"bytes,34,opt,name=shared_table_theme,json=sharedTableTheme,proto3" json:"shared_table_theme,omitempty"` // 多人房间共享牌桌主题（任一玩家装备即全桌共享）
+	SharedThemeOwner   string                 `protobuf:"bytes,35,opt,name=shared_theme_owner,json=sharedThemeOwner,proto3" json:"shared_theme_owner,omitempty"` // 触发房间视觉共享的道友昵称
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -1883,6 +1901,20 @@ func (x *TableSnapshotNotify) GetMySwapSubmitted() bool {
 func (x *TableSnapshotNotify) GetTournamentId() string {
 	if x != nil {
 		return x.TournamentId
+	}
+	return ""
+}
+
+func (x *TableSnapshotNotify) GetSharedTableTheme() string {
+	if x != nil {
+		return x.SharedTableTheme
+	}
+	return ""
+}
+
+func (x *TableSnapshotNotify) GetSharedThemeOwner() string {
+	if x != nil {
+		return x.SharedThemeOwner
 	}
 	return ""
 }
@@ -2831,7 +2863,7 @@ var File_doudizhu_proto protoreflect.FileDescriptor
 
 const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
-	"\x0edoudizhu.proto\x12\bdoudizhu\"\xb7\x05\n" +
+	"\x0edoudizhu.proto\x12\bdoudizhu\"\x85\x06\n" +
 	"\bSeatInfo\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -2860,7 +2892,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
 	"rank_title\x18\x14 \x01(\tR\trankTitle\x12\x1d\n" +
 	"\n" +
-	"win_streak\x18\x15 \x01(\x05R\twinStreak\"\x96\x02\n" +
+	"win_streak\x18\x15 \x01(\x05R\twinStreak\x12&\n" +
+	"\x0favatar_frame_id\x18\x16 \x01(\tR\ravatarFrameId\x12$\n" +
+	"\x0echat_bubble_id\x18\x17 \x01(\tR\fchatBubbleId\"\x96\x02\n" +
 	"\rEnterTableReq\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12\x1b\n" +
@@ -2947,7 +2981,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\rPlayCardsResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x17\n" +
 	"\aerr_msg\x18\x02 \x01(\tR\x06errMsg\x12/\n" +
-	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xc4\t\n" +
+	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xa0\n" +
+	"\n" +
 	"\x13TableSnapshotNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12&\n" +
@@ -2986,7 +3021,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"grab_count\x18\x1e \x01(\x05R\tgrabCount\x12(\n" +
 	"\x10grab_caller_seat\x18\x1f \x01(\x05R\x0egrabCallerSeat\x12*\n" +
 	"\x11my_swap_submitted\x18  \x01(\bR\x0fmySwapSubmitted\x12#\n" +
-	"\rtournament_id\x18! \x01(\tR\ftournamentId\"\xec\x02\n" +
+	"\rtournament_id\x18! \x01(\tR\ftournamentId\x12,\n" +
+	"\x12shared_table_theme\x18\" \x01(\tR\x10sharedTableTheme\x12,\n" +
+	"\x12shared_theme_owner\x18# \x01(\tR\x10sharedThemeOwner\"\xec\x02\n" +
 	"\x0fDealCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12\x17\n" +

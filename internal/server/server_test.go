@@ -16,6 +16,7 @@ import (
 	"doudizhu_server/internal/codec"
 	"doudizhu_server/internal/platform"
 	"doudizhu_server/internal/rules"
+	"doudizhu_server/internal/store"
 	"doudizhu_server/internal/table"
 	"doudizhu_server/pb"
 
@@ -967,6 +968,96 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 	_ = tlResp.Body.Close()
 	if !tlOut.Ok || len(tlOut.Tournaments) != 3 || len(tlOut.Champions) < 1 {
 		t.Fatalf("expected 3 tournaments and >=1 champion, got %+v", tlOut)
+	}
+}
+
+// TestFairMonetizationEndpointsAndMultiplayerRoomThemeSharing verifies the fair-monetization HTTP
+// endpoints (/api/ddz/journey, /api/ddz/rewarded-bonus, /api/ddz/monetization/unlock, /api/ddz/cosmetic/equip)
+// and verifies that when 1 player equips a room-shared theme (theme_cny_fortune), ALL other players at
+// that multiplayer table receive SharedTableTheme & SharedThemeOwner in TableSnapshotNotify!
+func TestFairMonetizationEndpointsAndMultiplayerRoomThemeSharing(t *testing.T) {
+	bridge := platform.NewMemoryBridge(10000, "")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 20 * time.Millisecond,
+	}, bridge)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Unlock Permanent Ad-Free Card & Spring Festival DLC via /api/ddz/monetization/unlock for player 6001
+	unlockReq := func(pid uint64, product, ch string) {
+		body, _ := json.Marshal(map[string]any{"player_id": pid, "product_id": product, "channel": ch, "receipt_token": "rcpt_test"})
+		resp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/monetization/unlock", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("unlock %s: %v", product, err)
+		}
+		var out struct {
+			Ok bool `json:"ok"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		if !out.Ok {
+			t.Fatalf("unlock %s returned ok=false", product)
+		}
+	}
+	unlockReq(6001, "perk_ad_free", "wx")
+	unlockReq(6001, "dlc_cny_fortune_pack", "steam")
+
+	// 2. Verify /api/ddz/rewarded-bonus skips ad automatically for PermanentAdFree holder
+	rbBody, _ := json.Marshal(map[string]any{"player_id": uint64(6001), "placement": "lobby_voluntary", "ad_completed": false})
+	rbResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/rewarded-bonus", "application/json", bytes.NewReader(rbBody))
+	if err != nil {
+		t.Fatalf("rewarded-bonus: %v", err)
+	}
+	var rbOut struct {
+		Ok          bool  `json:"ok"`
+		RewardBeans int64 `json:"reward_beans"`
+		SkippedAd   bool  `json:"skipped_ad"`
+	}
+	_ = json.NewDecoder(rbResp.Body).Decode(&rbOut)
+	_ = rbResp.Body.Close()
+	if !rbOut.Ok || !rbOut.SkippedAd || rbOut.RewardBeans != 600 {
+		t.Fatalf("expected ad-free instant +600 bonus, got %+v", rbOut)
+	}
+
+	// 3. Verify /api/ddz/journey returns never_expires=true & zero_pay_to_win=true
+	jResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/journey?player_id=6001")
+	if err != nil {
+		t.Fatalf("journey http: %v", err)
+	}
+	var jOut struct {
+		Ok      bool                   `json:"ok"`
+		Journey store.JourneyPassState `json:"journey"`
+	}
+	_ = json.NewDecoder(jResp.Body).Decode(&jOut)
+	_ = jResp.Body.Close()
+	if !jOut.Ok || !jOut.Journey.NeverExpires || !jOut.Journey.ZeroPayToWin || len(jOut.Journey.Milestones) < 6 {
+		t.Fatalf("unexpected journey state: %+v", jOut)
+	}
+
+	// 4. Verify Multiplayer Room Shared Theme: Player 6001 (owns theme_cny_fortune) & Player 6002 (owns nothing) join same room!
+	tableID, _, ticket1, err := srv.Manager().CreateFriendRoom(6001, 100)
+	if err != nil {
+		t.Fatalf("create friend room: %v", err)
+	}
+	ws1 := dialWS(t, srv.WSAddr())
+	defer ws1.Close()
+	_ = ws1.Send(&pb.EnterTableReq{TableId: tableID, PlayerId: 6001, Nickname: "招财道尊", Ticket: ticket1})
+	_ = readUntil(t, ws1, "doudizhu.EnterTableResp")
+
+	ws2 := dialWS(t, srv.WSAddr())
+	defer ws2.Close()
+	_ = ws2.Send(&pb.EnterTableReq{TableId: tableID, PlayerId: 6002, Nickname: "随缘散修"})
+	ef2 := readUntil(t, ws2, "doudizhu.EnterTableResp")
+	var er2 pb.EnterTableResp
+	_ = proto.Unmarshal(ef2.Payload, &er2)
+	if !er2.GetOk() || er2.GetSnapshot().GetSharedTableTheme() != "theme_cny_fortune" || er2.GetSnapshot().GetSharedThemeOwner() != "招财道尊" {
+		t.Fatalf("expected Player 6002 to share Player 6001's theme_cny_fortune, got theme=%q owner=%q",
+			er2.GetSnapshot().GetSharedTableTheme(), er2.GetSnapshot().GetSharedThemeOwner())
 	}
 }
 

@@ -29,14 +29,27 @@ type PlayerRecord struct {
 	LastSignInDate   string            `json:"last_sign_in_date,omitempty"`
 	ReliefDate       string            `json:"relief_date,omitempty"`
 	ReliefCount      int               `json:"relief_count"`
-	OwnedCharacters  []string          `json:"owned_characters"`
-	OwnedCostumes    []string          `json:"owned_costumes"`
-	ClaimedTaskDates map[string]string `json:"claimed_task_dates,omitempty"`
-	ClearedPuzzles   []string          `json:"cleared_puzzles,omitempty"`
-	DailyGamesDate   string            `json:"daily_games_date,omitempty"`
-	DailyGames       int               `json:"daily_games"`
-	DailyWins        int               `json:"daily_wins"`
-	DailyBombs       int               `json:"daily_bombs"`
+	OwnedCharacters       []string          `json:"owned_characters"`
+	OwnedCostumes         []string          `json:"owned_costumes"`
+	OwnedThemes           []string          `json:"owned_themes,omitempty"`
+	EquippedTheme         string            `json:"equipped_theme,omitempty"`
+	OwnedFrames           []string          `json:"owned_frames,omitempty"`
+	EquippedFrame         string            `json:"equipped_frame,omitempty"`
+	OwnedBubbles          []string          `json:"owned_bubbles,omitempty"`
+	EquippedBubble        string            `json:"equipped_bubble,omitempty"`
+	OwnedDlcs             []string          `json:"owned_dlcs,omitempty"`
+	PermanentAdFree       bool              `json:"permanent_ad_free"`
+	JourneyXP             int               `json:"journey_xp"`
+	JourneyDeluxeUnlocked bool              `json:"journey_deluxe_unlocked"`
+	JourneyClaimedFree    []int             `json:"journey_claimed_free,omitempty"`
+	JourneyClaimedDeluxe  []int             `json:"journey_claimed_deluxe,omitempty"`
+	VoluntaryAdClaimCount int               `json:"voluntary_ad_claim_count"`
+	ClaimedTaskDates      map[string]string `json:"claimed_task_dates,omitempty"`
+	ClearedPuzzles        []string          `json:"cleared_puzzles,omitempty"`
+	DailyGamesDate        string            `json:"daily_games_date,omitempty"`
+	DailyGames            int               `json:"daily_games"`
+	DailyWins             int               `json:"daily_wins"`
+	DailyBombs            int               `json:"daily_bombs"`
 }
 
 type ReplaySeatSummary struct {
@@ -74,13 +87,17 @@ type ReplayRecord struct {
 }
 
 type ShopItem struct {
-	ItemID      string `json:"item_id"`
-	Kind        string `json:"kind"` // character / costume
-	TargetID    string `json:"target_id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	PriceBeans  int64  `json:"price_beans"`
-	Owned       bool   `json:"owned"`
+	ItemID           string `json:"item_id"`
+	Kind             string `json:"kind"` // character / costume / theme / frame / bubble / perk / pass / dlc
+	TargetID         string `json:"target_id"`
+	Name             string `json:"name"`
+	Description      string `json:"description"`
+	PriceBeans       int64  `json:"price_beans"`
+	PriceCents       int    `json:"price_cents"`
+	PlatformScope    string `json:"platform_scope"` // all / minigame_mobile / pc_console
+	ZeroStatCosmetic bool   `json:"zero_stat_cosmetic"`
+	SharesInRoom     bool   `json:"shares_in_room"`
+	Owned            bool   `json:"owned"`
 }
 
 type TaskItem struct {
@@ -138,13 +155,25 @@ func DaoistRealm(points int) (int, string) {
 
 func DefaultShopCatalog() []ShopItem {
 	return []ShopItem{
-		{ItemID: "char_taohua", Kind: "character", TargetID: "taohua", Name: "桃花女修", Description: "仙姿清雅的桃花女修角色", PriceBeans: 0},
-		{ItemID: "char_hulu", Kind: "character", TargetID: "hulu", Name: "葫芦长者", Description: "笑口常开的葫芦老道角色", PriceBeans: 0},
-		{ItemID: "costume_spring", Kind: "costume", TargetID: "daotong_spring", Name: "桃花春衣", Description: "道童专属春日霓裳（含独立胜负姿势）", PriceBeans: 2000},
-		{ItemID: "costume_ink", Kind: "costume", TargetID: "daotong_ink", Name: "暮色墨衣", Description: "水墨道袍（含独立胜负姿势）", PriceBeans: 3500},
-		{ItemID: "costume_moon", Kind: "costume", TargetID: "daotong_moon", Name: "桂月金衣", Description: "中秋金桂道袍（含独立胜负姿势）", PriceBeans: 5000},
-		{ItemID: "costume_snow", Kind: "costume", TargetID: "daotong_snow", Name: "雪色白衣", Description: "踏雪寻梅道袍（含独立胜负姿势）", PriceBeans: 6500},
-		{ItemID: "costume_festival", Kind: "costume", TargetID: "daotong_festival", Name: "庆典红衣", Description: "祥瑞节庆道袍（含独立胜负姿势）", PriceBeans: 8800},
+		{ItemID: "char_taohua", Kind: "character", TargetID: "taohua", Name: "桃花女修", Description: "仙姿清雅的桃花女修角色（0数值纯外观）", PriceBeans: 0, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "char_hulu", Kind: "character", TargetID: "hulu", Name: "葫芦长者", Description: "笑口常开的葫芦老道角色（0数值纯外观）", PriceBeans: 0, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "costume_spring", Kind: "costume", TargetID: "daotong_spring", Name: "桃花春衣", Description: "道童春日霓裳·含独立胜负姿势（0数值纯外观）", PriceBeans: 2000, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "costume_ink", Kind: "costume", TargetID: "daotong_ink", Name: "暮色墨衣", Description: "水墨道袍·含独立胜负姿势（0数值纯外观）", PriceBeans: 3500, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "costume_moon", Kind: "costume", TargetID: "daotong_moon", Name: "桂月金衣", Description: "中秋金桂道袍·含独立胜负姿势（0数值纯外观）", PriceBeans: 5000, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "costume_snow", Kind: "costume", TargetID: "daotong_snow", Name: "雪色白衣", Description: "踏雪寻梅道袍·含独立胜负姿势（0数值纯外观）", PriceBeans: 6500, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "costume_festival", Kind: "costume", TargetID: "daotong_festival", Name: "庆典红衣", Description: "春节招财道袍·含独立胜负姿势（0数值纯外观）", PriceBeans: 8800, PlatformScope: "all", ZeroStatCosmetic: true},
+		// Multiplayer room-shared visual themes (0 stat bonus; 1 owner shares festive visual ambiance with whole table!)
+		{ItemID: "theme_cny_fortune", Kind: "theme", TargetID: "theme_cny_fortune", Name: "新春招财道场主题", Description: "全桌视觉共享！一人装备全房同享新春招财牌桌与氛围（0数值）", PriceBeans: 4000, PriceCents: 600, PlatformScope: "all", ZeroStatCosmetic: true, SharesInRoom: true},
+		{ItemID: "theme_peach_garden", Kind: "theme", TargetID: "theme_peach_garden", Name: "桃花仙苑牌桌主题", Description: "全桌视觉共享！一人装备全房同享清雅桃花牌桌（0数值）", PriceBeans: 3000, PriceCents: 600, PlatformScope: "all", ZeroStatCosmetic: true, SharesInRoom: true},
+		// Pure cosmetic frames & chat bubbles
+		{ItemID: "frame_cny_ingot", Kind: "frame", TargetID: "frame_cny_ingot", Name: "招财元宝头像框", Description: "春节金元宝道家头像框（0数值纯外观）", PriceBeans: 1800, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "frame_dao_lotus", Kind: "frame", TargetID: "frame_dao_lotus", Name: "青莲玉境头像框", Description: "清雅青莲玉环头像框（0数值纯外观）", PriceBeans: 1200, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "bubble_cny_red", Kind: "bubble", TargetID: "bubble_cny_red", Name: "红绸福韵聊天气泡", Description: "对局快捷发言红绸福字气泡（0数值纯外观）", PriceBeans: 1500, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "bubble_dao_jade", Kind: "bubble", TargetID: "bubble_dao_jade", Name: "紫气东来聊天气泡", Description: "对局快捷发言祥云玉气泡（0数值纯外观）", PriceBeans: 1000, PlatformScope: "all", ZeroStatCosmetic: true},
+		// Tiered fair monetization perks (zero Pay-to-Win, zero FOMO)
+		{ItemID: "perk_ad_free", Kind: "perk", TargetID: "perk_ad_free", Name: "永久免广告特权卡", Description: "一次性买断！小游戏/移动端直接跳过全部自愿激励视频直领奖励", PriceBeans: 0, PriceCents: 600, PlatformScope: "minigame_mobile", ZeroStatCosmetic: true},
+		{ItemID: "pass_journey_deluxe", Kind: "pass", TargetID: "pass_journey_deluxe", Name: "道途游历通行证（永不过期）", Description: "永不赛季清零、绝不逼肝！随时打几局逐步解锁全套纯外观", PriceBeans: 0, PriceCents: 1200, PlatformScope: "all", ZeroStatCosmetic: true},
+		{ItemID: "dlc_cny_fortune_pack", Kind: "dlc", TargetID: "dlc_cny_fortune_pack", Name: "新春招财典藏扩展包 (DLC)", Description: "PC/主机高性价比内容扩展：解锁庆典红衣+招财共享牌桌+元宝框+福韵气泡", PriceBeans: 0, PriceCents: 1800, PlatformScope: "pc_console", ZeroStatCosmetic: true, SharesInRoom: true},
 	}
 }
 
@@ -206,6 +235,12 @@ func (s *Store) ensurePlayerLocked(playerID uint64, fallbackBeans int64) *Player
 	}
 	if len(p.OwnedCostumes) == 0 {
 		p.OwnedCostumes = []string{"daotong_base"}
+	}
+	if len(p.OwnedThemes) == 0 {
+		p.OwnedThemes = []string{"theme_jade"}
+	}
+	if p.EquippedTheme == "" {
+		p.EquippedTheme = "theme_jade"
 	}
 	tier, title := DaoistRealm(p.RankPoints)
 	p.RankTier = tier
@@ -307,6 +342,12 @@ func (s *Store) RecordRoundOutcome(playerID uint64, nickname string, won bool, b
 		p.BombsPlayed += bombsInRound
 		p.DailyBombs += bombsInRound
 	}
+	// Evergreen Journey Pass XP: always accumulates, NEVER resets or expires!
+	xpGain := 30 + bombsInRound*15
+	if won {
+		xpGain += 20
+	}
+	p.JourneyXP += xpGain
 	newTier, title := DaoistRealm(p.RankPoints)
 	p.RankTier = newTier
 	p.RankTitle = title
@@ -321,14 +362,10 @@ func (s *Store) ClaimSignIn(playerID uint64, now time.Time) (int, int64, PlayerR
 	p := s.ensurePlayerLocked(playerID, s.defaultBeans)
 	today := todayKey(now)
 	if p.LastSignInDate == today {
-		return p.SignInStreak, 0, clonePlayer(p), errors.New("今日已完成签到，明日再来")
+		return p.SignInStreak, 0, clonePlayer(p), errors.New("今日礼豆已领取，随时再来畅玩")
 	}
-	yesterday := todayKey(now.AddDate(0, 0, -1))
-	if p.LastSignInDate == yesterday {
-		p.SignInStreak = (p.SignInStreak % 7) + 1
-	} else {
-		p.SignInStreak = 1
-	}
+	// Non-punishing cumulative progress (never resets back to Day 1 if you skip days!)
+	p.SignInStreak = (p.SignInStreak % 7) + 1
 	reward := signInRewards[p.SignInStreak-1]
 	p.LastSignInDate = today
 	p.Beans += reward
@@ -432,17 +469,101 @@ func (s *Store) ClaimTask(playerID uint64, taskID string, now time.Time) (int64,
 	return reward, clonePlayer(p), nil
 }
 
+func isShopItemOwnedLocked(p *PlayerRecord, it ShopItem) bool {
+	switch it.Kind {
+	case "character":
+		return containsString(p.OwnedCharacters, it.TargetID)
+	case "costume":
+		return containsString(p.OwnedCostumes, it.TargetID)
+	case "theme":
+		return containsString(p.OwnedThemes, it.TargetID)
+	case "frame":
+		return containsString(p.OwnedFrames, it.TargetID)
+	case "bubble":
+		return containsString(p.OwnedBubbles, it.TargetID)
+	case "perk":
+		return it.TargetID == "perk_ad_free" && p.PermanentAdFree
+	case "pass":
+		return it.TargetID == "pass_journey_deluxe" && p.JourneyDeluxeUnlocked
+	case "dlc":
+		return containsString(p.OwnedDlcs, it.TargetID)
+	default:
+		return false
+	}
+}
+
+func grantShopItemLocked(p *PlayerRecord, it ShopItem) {
+	switch it.Kind {
+	case "character":
+		if !containsString(p.OwnedCharacters, it.TargetID) {
+			p.OwnedCharacters = append(p.OwnedCharacters, it.TargetID)
+		}
+		p.CharacterID = it.TargetID
+	case "costume":
+		if !containsString(p.OwnedCostumes, it.TargetID) {
+			p.OwnedCostumes = append(p.OwnedCostumes, it.TargetID)
+		}
+		p.CharacterID = "daotong"
+		p.CostumeID = it.TargetID
+	case "theme":
+		if !containsString(p.OwnedThemes, it.TargetID) {
+			p.OwnedThemes = append(p.OwnedThemes, it.TargetID)
+		}
+		p.EquippedTheme = it.TargetID
+	case "frame":
+		if !containsString(p.OwnedFrames, it.TargetID) {
+			p.OwnedFrames = append(p.OwnedFrames, it.TargetID)
+		}
+		p.EquippedFrame = it.TargetID
+	case "bubble":
+		if !containsString(p.OwnedBubbles, it.TargetID) {
+			p.OwnedBubbles = append(p.OwnedBubbles, it.TargetID)
+		}
+		p.EquippedBubble = it.TargetID
+	case "perk":
+		if it.TargetID == "perk_ad_free" {
+			p.PermanentAdFree = true
+		}
+	case "pass":
+		if it.TargetID == "pass_journey_deluxe" {
+			p.JourneyDeluxeUnlocked = true
+		}
+	case "dlc":
+		if !containsString(p.OwnedDlcs, it.TargetID) {
+			p.OwnedDlcs = append(p.OwnedDlcs, it.TargetID)
+		}
+		// Spring Festival Fortune DLC unlocks the curated zero-stat cosmetic bundle together!
+		if it.TargetID == "dlc_cny_fortune_pack" {
+			for _, c := range []string{"daotong_festival"} {
+				if !containsString(p.OwnedCostumes, c) {
+					p.OwnedCostumes = append(p.OwnedCostumes, c)
+				}
+			}
+			if !containsString(p.OwnedThemes, "theme_cny_fortune") {
+				p.OwnedThemes = append(p.OwnedThemes, "theme_cny_fortune")
+			}
+			if !containsString(p.OwnedFrames, "frame_cny_ingot") {
+				p.OwnedFrames = append(p.OwnedFrames, "frame_cny_ingot")
+			}
+			if !containsString(p.OwnedBubbles, "bubble_cny_red") {
+				p.OwnedBubbles = append(p.OwnedBubbles, "bubble_cny_red")
+			}
+			p.CharacterID = "daotong"
+			p.CostumeID = "daotong_festival"
+			p.EquippedTheme = "theme_cny_fortune"
+			p.EquippedFrame = "frame_cny_ingot"
+			p.EquippedBubble = "bubble_cny_red"
+		}
+	}
+}
+
 func (s *Store) ListShop(playerID uint64) []ShopItem {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.ensurePlayerLocked(playerID, s.defaultBeans)
 	items := DefaultShopCatalog()
 	for i := range items {
-		if items[i].Kind == "character" {
-			items[i].Owned = containsString(p.OwnedCharacters, items[i].TargetID)
-		} else {
-			items[i].Owned = containsString(p.OwnedCostumes, items[i].TargetID)
-		}
+		items[i].Owned = isShopItemOwnedLocked(p, items[i])
 	}
 	return items
 }
@@ -463,31 +584,104 @@ func (s *Store) BuyShopItem(playerID uint64, itemID string) (ShopItem, PlayerRec
 	if found == nil {
 		return ShopItem{}, clonePlayer(p), errors.New("商品不存在")
 	}
-
-	if found.Kind == "character" && containsString(p.OwnedCharacters, found.TargetID) {
+	if isShopItemOwnedLocked(p, *found) {
 		found.Owned = true
-		return *found, clonePlayer(p), errors.New("已拥有该角色")
+		return *found, clonePlayer(p), errors.New("已拥有该外观或特权")
 	}
-	if found.Kind == "costume" && containsString(p.OwnedCostumes, found.TargetID) {
-		found.Owned = true
-		return *found, clonePlayer(p), errors.New("已拥有该装扮")
+	if found.PriceBeans == 0 && found.PriceCents > 0 {
+		return *found, clonePlayer(p), errors.New("请通过平台直购通道解锁该良心特权/DLC")
 	}
 	if p.Beans < found.PriceBeans {
 		return *found, clonePlayer(p), fmt.Errorf("欢乐豆不足（需要 %d，当前 %d）", found.PriceBeans, p.Beans)
 	}
 
 	p.Beans -= found.PriceBeans
-	if found.Kind == "character" {
-		p.OwnedCharacters = append(p.OwnedCharacters, found.TargetID)
-		p.CharacterID = found.TargetID
-	} else {
-		p.OwnedCostumes = append(p.OwnedCostumes, found.TargetID)
-		p.CharacterID = "daotong"
-		p.CostumeID = found.TargetID
-	}
+	grantShopItemLocked(p, *found)
 	found.Owned = true
 	_ = s.persistLocked()
 	return *found, clonePlayer(p), nil
+}
+
+// UnlockPlatformProduct grants a transparent, zero-Pay-to-Win entitlement (Permanent Ad-Free Card,
+// Evergreen Journey Pass Deluxe, DLC Expansion Pack, or direct-purchase pure cosmetic) after platform checkout.
+func (s *Store) UnlockPlatformProduct(playerID uint64, productID, channel, receiptToken string) (ShopItem, PlayerRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.ensurePlayerLocked(playerID, s.defaultBeans)
+	if receiptToken == "" {
+		return ShopItem{}, clonePlayer(p), errors.New("missing platform receipt token")
+	}
+	var found *ShopItem
+	for _, it := range DefaultShopCatalog() {
+		if it.ItemID == productID || it.TargetID == productID {
+			copyIt := it
+			found = &copyIt
+			break
+		}
+	}
+	if found == nil {
+		return ShopItem{}, clonePlayer(p), errors.New("商品不存在")
+	}
+	grantShopItemLocked(p, *found)
+	found.Owned = true
+	_ = s.persistLocked()
+	return *found, clonePlayer(p), nil
+}
+
+// EquipCosmetic equips any owned pure-cosmetic item (character, costume, theme, frame, bubble).
+func (s *Store) EquipCosmetic(playerID uint64, kind, targetID string) (PlayerRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.ensurePlayerLocked(playerID, s.defaultBeans)
+	switch kind {
+	case "character":
+		if !containsString(p.OwnedCharacters, targetID) {
+			return clonePlayer(p), errors.New("尚未拥有该角色")
+		}
+		p.CharacterID = targetID
+	case "costume":
+		if !containsString(p.OwnedCostumes, targetID) {
+			return clonePlayer(p), errors.New("尚未拥有该装扮")
+		}
+		p.CharacterID = "daotong"
+		p.CostumeID = targetID
+	case "theme":
+		if !containsString(p.OwnedThemes, targetID) {
+			return clonePlayer(p), errors.New("尚未拥有该牌桌主题")
+		}
+		p.EquippedTheme = targetID
+	case "frame":
+		if targetID != "" && !containsString(p.OwnedFrames, targetID) {
+			return clonePlayer(p), errors.New("尚未拥有该头像框")
+		}
+		p.EquippedFrame = targetID
+	case "bubble":
+		if targetID != "" && !containsString(p.OwnedBubbles, targetID) {
+			return clonePlayer(p), errors.New("尚未拥有该聊天气泡")
+		}
+		p.EquippedBubble = targetID
+	default:
+		return clonePlayer(p), errors.New("未知外观类别")
+	}
+	_ = s.persistLocked()
+	return clonePlayer(p), nil
+}
+
+// ClaimVoluntaryRewardedBonus awards an optional +600 beans bonus when the player voluntarily
+// watches a rewarded video ad — OR skips the ad instantly when the player owns PermanentAdFree!
+func (s *Store) ClaimVoluntaryRewardedBonus(playerID uint64, placement string, adCompleted bool) (rewardBeans int64, skippedAd bool, prof PlayerRecord, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.ensurePlayerLocked(playerID, s.defaultBeans)
+	if !p.PermanentAdFree && !adCompleted {
+		return 0, false, clonePlayer(p), errors.New("请先主动观看自愿激励视频，或解锁永久免广告特权卡直接领取")
+	}
+	skippedAd = p.PermanentAdFree
+	const bonus int64 = 600
+	p.Beans += bonus
+	p.VoluntaryAdClaimCount++
+	_ = s.persistLocked()
+	return bonus, skippedAd, clonePlayer(p), nil
 }
 
 func (s *Store) MarkPuzzleCleared(playerID uint64, puzzleID string, rewardBeans int64) (int64, PlayerRecord) {
@@ -575,6 +769,12 @@ func clonePlayer(p *PlayerRecord) PlayerRecord {
 	cp := *p
 	cp.OwnedCharacters = append([]string(nil), p.OwnedCharacters...)
 	cp.OwnedCostumes = append([]string(nil), p.OwnedCostumes...)
+	cp.OwnedThemes = append([]string(nil), p.OwnedThemes...)
+	cp.OwnedFrames = append([]string(nil), p.OwnedFrames...)
+	cp.OwnedBubbles = append([]string(nil), p.OwnedBubbles...)
+	cp.OwnedDlcs = append([]string(nil), p.OwnedDlcs...)
+	cp.JourneyClaimedFree = append([]int(nil), p.JourneyClaimedFree...)
+	cp.JourneyClaimedDeluxe = append([]int(nil), p.JourneyClaimedDeluxe...)
 	cp.ClearedPuzzles = append([]string(nil), p.ClearedPuzzles...)
 	if p.ClaimedTaskDates != nil {
 		cp.ClaimedTaskDates = make(map[string]string, len(p.ClaimedTaskDates))
