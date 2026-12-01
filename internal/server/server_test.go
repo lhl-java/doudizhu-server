@@ -666,4 +666,308 @@ func TestOpenHandSpectatePuzzlesAndEconomy(t *testing.T) {
 	}
 }
 
+// TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament verifies ALL signature Tencent Huanle Doudizhu
+// modes end-to-end: Tier 6 TianDi Laizi, Tier 7 Grab Landlord, Tier 8 Two-Player Let-Cards (46-card deck),
+// Tier 9 Swap-Three clockwise exchange, Multi-mode Friend Room, and Quick Cup Tournaments!
+func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
+	bridge := platform.NewMemoryBridge(20000, "")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 15 * time.Millisecond,
+	}, bridge)
+	srv.Manager().SetDeterministicSeed(777)
+	srv.Manager().SetTimingConfig(table.TimingConfig{
+		BidTimeout:       120 * time.Millisecond,
+		DoubleTimeout:    120 * time.Millisecond,
+		PlayTimeout:      120 * time.Millisecond,
+		TrusteeshipDelay: 15 * time.Millisecond,
+		BotThinkDelay:    15 * time.Millisecond,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	// Helper to join a tier via HTTP + WS
+	joinTierWS := func(pid uint64, tierID uint32, nick string) (*wsTestClient, *pb.EnterTableResp) {
+		body, _ := json.Marshal(map[string]any{"player_id": pid, "tier_id": tierID})
+		resp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/match/join", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("match join tier %d: %v", tierID, err)
+		}
+		var out struct {
+			Ok      bool   `json:"ok"`
+			TableID uint64 `json:"table_id"`
+			Ticket  string `json:"ticket"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		if !out.Ok || out.TableID == 0 {
+			t.Fatalf("match join tier %d failed: %+v", tierID, out)
+		}
+		ws := dialWS(t, srv.WSAddr())
+		if err := ws.Send(&pb.EnterTableReq{
+			TableId: out.TableID, PlayerId: pid, Nickname: nick, Ticket: out.Ticket,
+		}); err != nil {
+			t.Fatalf("enter tier %d: %v", tierID, err)
+		}
+		f := readUntil(t, ws, "doudizhu.EnterTableResp")
+		var er pb.EnterTableResp
+		_ = proto.Unmarshal(f.Payload, &er)
+		if !er.GetOk() {
+			t.Fatalf("enter tier %d rejected: %+v", tierID, &er)
+		}
+		return ws, &er
+	}
+
+	// 1. Verify /api/ddz/tiers lists all 9 tiers (Classic..SwapThree)
+	tResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/tiers")
+	if err != nil {
+		t.Fatalf("tiers http: %v", err)
+	}
+	var tiersOut struct {
+		Tiers []table.TierConfig `json:"tiers"`
+	}
+	_ = json.NewDecoder(tResp.Body).Decode(&tiersOut)
+	_ = tResp.Body.Close()
+	if len(tiersOut.Tiers) != 9 {
+		t.Fatalf("expected 9 tiers, got %d", len(tiersOut.Tiers))
+	}
+
+	// 2. Tier 6: TianDi Double Laizi (天地双癞子) — verify Tian-Laizi at deal, distinct Di-Laizi on landlord confirm, full auto round!
+	wsLaizi, erLaizi := joinTierWS(5001, 6, "天地道尊")
+	defer wsLaizi.Close()
+	if erLaizi.GetSnapshot().GetMode() != pb.RoomMode_ROOM_MODE_TIANDI_LAIZI {
+		t.Fatalf("expected TIANDI_LAIZI, got %v", erLaizi.GetSnapshot().GetMode())
+	}
+	if err := wsLaizi.Send(&pb.FillBotsReq{}); err != nil {
+		t.Fatalf("laizi fill bots: %v", err)
+	}
+	df := readUntil(t, wsLaizi, "doudizhu.DealCardsNotify")
+	var dealLaizi pb.DealCardsNotify
+	_ = proto.Unmarshal(df.Payload, &dealLaizi)
+	if dealLaizi.GetTianLaiziRank() < 0 || dealLaizi.GetTianLaiziRank() > 12 {
+		t.Fatalf("expected valid TianLaiziRank 0..12 at deal, got %d", dealLaizi.GetTianLaiziRank())
+	}
+	// Bid 3 to confirm landlord immediately and reveal distinct Di-Laizi
+	if err := wsLaizi.Send(&pb.BidReq{Score: 3}); err != nil {
+		t.Fatalf("laizi bid 3: %v", err)
+	}
+	bf := readUntil(t, wsLaizi, "doudizhu.BidNotify")
+	var bidLaizi pb.BidNotify
+	_ = proto.Unmarshal(bf.Payload, &bidLaizi)
+	if !bidLaizi.GetLandlordConfirmed() || bidLaizi.GetDiLaiziRank() < 0 || bidLaizi.GetDiLaiziRank() > 12 || bidLaizi.GetDiLaiziRank() == dealLaizi.GetTianLaiziRank() {
+		t.Fatalf("expected distinct DiLaiziRank != TianLaiziRank(%d), got confirmed=%v di=%d",
+			dealLaizi.GetTianLaiziRank(), bidLaizi.GetLandlordConfirmed(), bidLaizi.GetDiLaiziRank())
+	}
+	// Let server trusteeship + bots finish TianDi Laizi round cleanly
+	_ = wsLaizi.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	sfLaizi := readUntil(t, wsLaizi, "doudizhu.RoundSettleNotify")
+	var settleLaizi pb.RoundSettleNotify
+	_ = proto.Unmarshal(sfLaizi.Payload, &settleLaizi)
+	if len(settleLaizi.GetResults()) != 3 {
+		t.Fatalf("expected 3 settlement results in TianDi Laizi, got %d", len(settleLaizi.GetResults()))
+	}
+
+	// 3. Tier 7: Grab Landlord (欢乐抢地主) — 3 real players: Seat 0 calls, Seat 1 grabs (x2), Seat 2 passes, Seat 0 re-grabs (x4)!
+	g0, erG0 := joinTierWS(5101, 7, "抢主甲")
+	defer g0.Close()
+	g1, _ := joinTierWS(5102, 7, "抢主乙")
+	defer g1.Close()
+	g2, _ := joinTierWS(5103, 7, "抢主丙")
+	defer g2.Close()
+	if !erG0.GetSnapshot().GetGrabMode() {
+		t.Fatalf("expected grab_mode=true on Tier 7")
+	}
+	_ = readUntil(t, g0, "doudizhu.DealCardsNotify")
+	_ = readUntil(t, g1, "doudizhu.DealCardsNotify")
+	_ = readUntil(t, g2, "doudizhu.DealCardsNotify")
+
+	// Seat 0 calls landlord (score=1)
+	_ = g0.Send(&pb.BidReq{Score: 1})
+	b0f := readUntil(t, g0, "doudizhu.BidNotify")
+	var b0 pb.BidNotify
+	_ = proto.Unmarshal(b0f.Payload, &b0)
+	if b0.GetLandlordConfirmed() || b0.GetIsGrabAction() || b0.GetNextTurnSeat() != 1 {
+		t.Fatalf("expected Seat 0 call -> Seat 1 turn, got %+v", &b0)
+	}
+	// Seat 1 grabs (score=1) -> multiplier x2, grab_count=1
+	_ = g1.Send(&pb.BidReq{Score: 1})
+	b1f := readUntil(t, g0, "doudizhu.BidNotify")
+	var b1 pb.BidNotify
+	_ = proto.Unmarshal(b1f.Payload, &b1)
+	if b1.GetLandlordConfirmed() || !b1.GetIsGrabAction() || b1.GetGrabCount() != 1 || b1.GetMultiplier() != 2 || b1.GetNextTurnSeat() != 2 {
+		t.Fatalf("expected Seat 1 grab (x2, grab=1) -> Seat 2, got %+v", &b1)
+	}
+	// Seat 2 passes (score=0) -> returns to Seat 0 for final re-grab!
+	_ = g2.Send(&pb.BidReq{Score: 0})
+	b2f := readUntil(t, g0, "doudizhu.BidNotify")
+	var b2 pb.BidNotify
+	_ = proto.Unmarshal(b2f.Payload, &b2)
+	if b2.GetLandlordConfirmed() || b2.GetNextTurnSeat() != 0 {
+		t.Fatalf("expected Seat 2 pass -> return to original caller Seat 0, got %+v", &b2)
+	}
+	// Seat 0 re-grabs (score=1) -> confirmed Landlord=0, multiplier x4, grab_count=2!
+	_ = g0.Send(&pb.BidReq{Score: 1})
+	b3f := readUntil(t, g0, "doudizhu.BidNotify")
+	var b3 pb.BidNotify
+	_ = proto.Unmarshal(b3f.Payload, &b3)
+	if !b3.GetLandlordConfirmed() || b3.GetLandlordSeat() != 0 || b3.GetMultiplier() != 4 || b3.GetGrabCount() != 2 {
+		t.Fatalf("expected Seat 0 final re-grab confirmed (x4, grab=2), got %+v", &b3)
+	}
+
+	// 4. Tier 8: Two-Player Blitz + Let-Cards (二人极速让牌) — 2 seats, 46-card deck (no 3s/4s), let_cards increments on grab!
+	p2a, er2a := joinTierWS(5201, 8, "二人甲")
+	defer p2a.Close()
+	if er2a.GetSnapshot().GetRequiredSeats() != 2 {
+		t.Fatalf("expected required_seats=2 for Tier 8, got %d", er2a.GetSnapshot().GetRequiredSeats())
+	}
+	p2b, _ := joinTierWS(5202, 8, "二人乙")
+	defer p2b.Close()
+	d2af := readUntil(t, p2a, "doudizhu.DealCardsNotify")
+	var d2a pb.DealCardsNotify
+	_ = proto.Unmarshal(d2af.Payload, &d2a)
+	if d2a.GetRequiredSeats() != 2 || len(d2a.GetMyHand()) != 17 {
+		t.Fatalf("expected 2P deal with 17 cards, got seats=%d hand=%d", d2a.GetRequiredSeats(), len(d2a.GetMyHand()))
+	}
+	for _, c := range d2a.GetMyHand() {
+		if c < 8 {
+			t.Fatalf("2P 46-card deck must exclude 3s and 4s (<8), found card %d", c)
+		}
+	}
+	// Seat 0 calls, Seat 1 grabs (let_cards=1, x2), Seat 0 grabs (let_cards=2, x4), Seat 1 passes -> Seat 0 Landlord with let_cards=2!
+	_ = p2a.Send(&pb.BidReq{Score: 1})
+	_ = readUntil(t, p2a, "doudizhu.BidNotify")
+	_ = p2b.Send(&pb.BidReq{Score: 1})
+	_ = readUntil(t, p2a, "doudizhu.BidNotify")
+	_ = p2a.Send(&pb.BidReq{Score: 1})
+	_ = readUntil(t, p2a, "doudizhu.BidNotify")
+	_ = p2b.Send(&pb.BidReq{Score: 0})
+	b2DoneF := readUntil(t, p2a, "doudizhu.BidNotify")
+	var b2Done pb.BidNotify
+	_ = proto.Unmarshal(b2DoneF.Payload, &b2Done)
+	if !b2Done.GetLandlordConfirmed() || b2Done.GetLandlordSeat() != 0 || b2Done.GetLetCards() != 2 || b2Done.GetMultiplier() != 4 {
+		t.Fatalf("expected 2P confirmed Seat 0 with let_cards=2 mult=4, got %+v", &b2Done)
+	}
+	// Trusteeship both seats to verify 2P round settles with 2 zero-sum seat results
+	_ = p2a.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	_ = p2b.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	sf2P := readUntil(t, p2a, "doudizhu.RoundSettleNotify")
+	var settle2P pb.RoundSettleNotify
+	_ = proto.Unmarshal(sf2P.Payload, &settle2P)
+	if len(settle2P.GetResults()) != 2 {
+		t.Fatalf("expected 2 settlement results in 2P mode, got %d", len(settle2P.GetResults()))
+	}
+	if settle2P.GetResults()[0].GetDeltaBeans()+settle2P.GetResults()[1].GetDeltaBeans() != 0 {
+		t.Fatalf("2P base delta not zero-sum: %+v", settle2P.GetResults())
+	}
+
+	// 5. Tier 9: Swap-Three (疯狂换三张) — starts in PHASE_SWAP_THREE, clockwise exchange -> PHASE_BIDDING
+	s0, _ := joinTierWS(5301, 9, "换牌甲")
+	defer s0.Close()
+	s1, _ := joinTierWS(5302, 9, "换牌乙")
+	defer s1.Close()
+	s2, _ := joinTierWS(5303, 9, "换牌丙")
+	defer s2.Close()
+	readDeal := func(c *wsTestClient) *pb.DealCardsNotify {
+		f := readUntil(t, c, "doudizhu.DealCardsNotify")
+		var d pb.DealCardsNotify
+		_ = proto.Unmarshal(f.Payload, &d)
+		return &d
+	}
+	ds0, ds1, ds2 := readDeal(s0), readDeal(s1), readDeal(s2)
+	if ds0.GetPhase() != pb.TablePhase_PHASE_SWAP_THREE {
+		t.Fatalf("expected Tier 9 to deal into PHASE_SWAP_THREE, got %v", ds0.GetPhase())
+	}
+	give0 := ds0.GetMyHand()[:3]
+	give1 := ds1.GetMyHand()[:3]
+	give2 := ds2.GetMyHand()[:3]
+	_ = s0.Send(&pb.SwapThreeReq{Cards: give0})
+	_ = s1.Send(&pb.SwapThreeReq{Cards: give1})
+	_ = s2.Send(&pb.SwapThreeReq{Cards: give2})
+
+	// Wait until Seat 0 gets AllDone SwapThreeNotify with received_cards == give2 (from Seat 2 clockwise!)
+	var swapDone pb.SwapThreeNotify
+	for {
+		f := readUntil(t, s0, "doudizhu.SwapThreeNotify")
+		_ = proto.Unmarshal(f.Payload, &swapDone)
+		if swapDone.GetAllDone() {
+			break
+		}
+	}
+	if swapDone.GetPhase() != pb.TablePhase_PHASE_BIDDING || len(swapDone.GetReceivedCards()) != 3 {
+		t.Fatalf("expected clockwise SwapThree AllDone -> PHASE_BIDDING with 3 received cards, got %+v", &swapDone)
+	}
+	if !rules.ContainsAll(swapDone.GetReceivedCards(), give2) {
+		t.Fatalf("expected Seat 0 to receive Seat 2's cards %v, got %v", give2, swapDone.GetReceivedCards())
+	}
+
+	// 6. Tournament (/api/ddz/tournaments & /api/ddz/tournament/join) + Multi-mode Friend Room
+	fcBody, _ := json.Marshal(map[string]any{"player_id": uint64(5401), "base_score": 500, "mode": "tiandi_laizi"})
+	fcResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/friend/create", "application/json", bytes.NewReader(fcBody))
+	if err != nil {
+		t.Fatalf("friend create tiandi_laizi: %v", err)
+	}
+	var fcOut struct {
+		Ok       bool   `json:"ok"`
+		TableID  uint64 `json:"table_id"`
+		RoomCode string `json:"room_code"`
+		Ticket   string `json:"ticket"`
+	}
+	_ = json.NewDecoder(fcResp.Body).Decode(&fcOut)
+	_ = fcResp.Body.Close()
+	if !fcOut.Ok || len(fcOut.RoomCode) != 6 {
+		t.Fatalf("friend create tiandi_laizi failed: %+v", fcOut)
+	}
+
+	// Join 2P Blitz Tournament (tour_2p_blitz: 300 entry, 2500 prize) and run to completion with bot!
+	tjBody, _ := json.Marshal(map[string]any{"player_id": uint64(5501), "tournament_id": "tour_2p_blitz"})
+	tjResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/tournament/join", "application/json", bytes.NewReader(tjBody))
+	if err != nil {
+		t.Fatalf("tournament join: %v", err)
+	}
+	var tjOut struct {
+		Ok           bool   `json:"ok"`
+		TableID      uint64 `json:"table_id"`
+		Ticket       string `json:"ticket"`
+		TournamentID string `json:"tournament_id"`
+	}
+	_ = json.NewDecoder(tjResp.Body).Decode(&tjOut)
+	_ = tjResp.Body.Close()
+	if !tjOut.Ok || tjOut.TableID == 0 || tjOut.TournamentID != "tour_2p_blitz" {
+		t.Fatalf("tournament join failed: %+v", tjOut)
+	}
+	wsTour := dialWS(t, srv.WSAddr())
+	defer wsTour.Close()
+	_ = wsTour.Send(&pb.EnterTableReq{TableId: tjOut.TableID, PlayerId: 5501, Nickname: "夺冠道友", Ticket: tjOut.Ticket})
+	_ = readUntil(t, wsTour, "doudizhu.EnterTableResp")
+	_ = wsTour.Send(&pb.FillBotsReq{})
+	_ = readUntil(t, wsTour, "doudizhu.DealCardsNotify")
+	_ = wsTour.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	stf := readUntil(t, wsTour, "doudizhu.RoundSettleNotify")
+	var stn pb.RoundSettleNotify
+	_ = proto.Unmarshal(stf.Payload, &stn)
+	if stn.GetTournamentId() != "tour_2p_blitz" || stn.GetTournamentPrizeBeans() != 2500 {
+		t.Fatalf("expected tournament settle with tour_2p_blitz prize=2500, got %+v", &stn)
+	}
+
+	// Verify /api/ddz/tournaments now lists 3 tournaments + >=1 recorded champion!
+	tlResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/tournaments")
+	if err != nil {
+		t.Fatalf("tournaments list: %v", err)
+	}
+	var tlOut struct {
+		Ok          bool                       `json:"ok"`
+		Tournaments []table.TournamentDef      `json:"tournaments"`
+		Champions   []table.TournamentChampion `json:"champions"`
+	}
+	_ = json.NewDecoder(tlResp.Body).Decode(&tlOut)
+	_ = tlResp.Body.Close()
+	if !tlOut.Ok || len(tlOut.Tournaments) != 3 || len(tlOut.Champions) < 1 {
+		t.Fatalf("expected 3 tournaments and >=1 champion, got %+v", tlOut)
+	}
+}
+
 

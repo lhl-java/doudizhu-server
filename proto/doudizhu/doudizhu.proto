@@ -16,6 +16,12 @@ enum RoomMode {
   ROOM_MODE_FRIEND = 2;
   ROOM_MODE_PUZZLE = 3;
   ROOM_MODE_NO_SHUFFLE = 4;
+  ROOM_MODE_LAIZI = 5;
+  ROOM_MODE_TIANDI_LAIZI = 6;
+  ROOM_MODE_GRAB_LANDLORD = 7;
+  ROOM_MODE_TWO_PLAYER = 8;
+  ROOM_MODE_SWAP_THREE = 9;
+  ROOM_MODE_TOURNAMENT = 10;
 }
 
 enum TablePhase {
@@ -24,6 +30,7 @@ enum TablePhase {
   PHASE_DOUBLING = 2;
   PHASE_PLAYING = 3;
   PHASE_SETTLED = 4;
+  PHASE_SWAP_THREE = 5;
 }
 
 enum DoubleChoice {
@@ -49,6 +56,8 @@ enum HandType {
   HAND_FOUR_TWO_PAIRS = 13;
   HAND_BOMB = 14;
   HAND_ROCKET = 15;
+  HAND_SOFT_BOMB = 16;
+  HAND_PURE_LAIZI_BOMB = 17;
 }
 
 message SeatInfo {
@@ -152,6 +161,20 @@ message BidReq {
   int32 score = 1;
 }
 
+message SwapThreeReq {
+  repeated uint32 cards = 1;
+}
+
+message SwapThreeNotify {
+  uint64 table_id = 1;
+  int32 seat_index = 2;
+  bool all_done = 3;
+  repeated uint32 received_cards = 4;
+  int32 next_turn_seat = 5;
+  TablePhase phase = 6;
+  int64 turn_deadline_unix_ms = 7;
+}
+
 message DoubleReq {
   DoubleChoice choice = 1;
 }
@@ -192,6 +215,15 @@ message TableSnapshotNotify {
   string puzzle_id = 22;
   int32 spectator_count = 23;
   int64 pot_beans = 24;
+  int32 tian_laizi_rank = 25;
+  int32 di_laizi_rank = 26;
+  int32 required_seats = 27;
+  int32 let_cards = 28;
+  bool grab_mode = 29;
+  int32 grab_count = 30;
+  int32 grab_caller_seat = 31;
+  bool my_swap_submitted = 32;
+  string tournament_id = 33;
 }
 
 message DealCardsNotify {
@@ -202,6 +234,9 @@ message DealCardsNotify {
   int32 first_bid_seat = 5;
   int64 base_score = 6;
   int64 turn_deadline_unix_ms = 7;
+  int32 tian_laizi_rank = 8;
+  TablePhase phase = 9;
+  int32 required_seats = 10;
 }
 
 message BidNotify {
@@ -216,6 +251,10 @@ message BidNotify {
   int32 next_turn_seat = 9;
   TablePhase phase = 10;
   int64 turn_deadline_unix_ms = 11;
+  int32 di_laizi_rank = 12;
+  int32 let_cards = 13;
+  int32 grab_count = 14;
+  bool is_grab_action = 15;
 }
 
 message DoubleNotify {
@@ -273,6 +312,8 @@ message RoundSettleNotify {
   string puzzle_id = 11;
   int64 puzzle_bonus_beans = 12;
   int64 pot_beans = 13;
+  string tournament_id = 14;
+  int64 tournament_prize_beans = 15;
 }
 
 message PingReq {
