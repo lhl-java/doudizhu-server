@@ -35,6 +35,8 @@ const (
 	RoomMode_ROOM_MODE_TWO_PLAYER    RoomMode = 8
 	RoomMode_ROOM_MODE_SWAP_THREE    RoomMode = 9
 	RoomMode_ROOM_MODE_TOURNAMENT    RoomMode = 10
+	RoomMode_ROOM_MODE_TEAM_2V2      RoomMode = 11
+	RoomMode_ROOM_MODE_FOUR_PLAYER   RoomMode = 12
 )
 
 // Enum value maps for RoomMode.
@@ -51,6 +53,8 @@ var (
 		8:  "ROOM_MODE_TWO_PLAYER",
 		9:  "ROOM_MODE_SWAP_THREE",
 		10: "ROOM_MODE_TOURNAMENT",
+		11: "ROOM_MODE_TEAM_2V2",
+		12: "ROOM_MODE_FOUR_PLAYER",
 	}
 	RoomMode_value = map[string]int32{
 		"ROOM_MODE_CLASSIC":       0,
@@ -64,6 +68,8 @@ var (
 		"ROOM_MODE_TWO_PLAYER":    8,
 		"ROOM_MODE_SWAP_THREE":    9,
 		"ROOM_MODE_TOURNAMENT":    10,
+		"ROOM_MODE_TEAM_2V2":      11,
+		"ROOM_MODE_FOUR_PLAYER":   12,
 	}
 )
 
@@ -222,6 +228,11 @@ const (
 	HandType_HAND_ROCKET           HandType = 15
 	HandType_HAND_SOFT_BOMB        HandType = 16
 	HandType_HAND_PURE_LAIZI_BOMB  HandType = 17
+	HandType_HAND_BOMB_5           HandType = 18
+	HandType_HAND_BOMB_6           HandType = 19
+	HandType_HAND_BOMB_7           HandType = 20
+	HandType_HAND_BOMB_8           HandType = 21
+	HandType_HAND_HEAVEN_ROCKET    HandType = 22
 )
 
 // Enum value maps for HandType.
@@ -245,6 +256,11 @@ var (
 		15: "HAND_ROCKET",
 		16: "HAND_SOFT_BOMB",
 		17: "HAND_PURE_LAIZI_BOMB",
+		18: "HAND_BOMB_5",
+		19: "HAND_BOMB_6",
+		20: "HAND_BOMB_7",
+		21: "HAND_BOMB_8",
+		22: "HAND_HEAVEN_ROCKET",
 	}
 	HandType_value = map[string]int32{
 		"HAND_INVALID":          0,
@@ -265,6 +281,11 @@ var (
 		"HAND_ROCKET":           15,
 		"HAND_SOFT_BOMB":        16,
 		"HAND_PURE_LAIZI_BOMB":  17,
+		"HAND_BOMB_5":           18,
+		"HAND_BOMB_6":           19,
+		"HAND_BOMB_7":           20,
+		"HAND_BOMB_8":           21,
+		"HAND_HEAVEN_ROCKET":    22,
 	}
 )
 
@@ -320,6 +341,7 @@ type SeatInfo struct {
 	WinStreak       int32                  `protobuf:"varint,21,opt,name=win_streak,json=winStreak,proto3" json:"win_streak,omitempty"`                      // 当前连胜数
 	AvatarFrameId   string                 `protobuf:"bytes,22,opt,name=avatar_frame_id,json=avatarFrameId,proto3" json:"avatar_frame_id,omitempty"`         // 纯外观头像框（0数值）
 	ChatBubbleId    string                 `protobuf:"bytes,23,opt,name=chat_bubble_id,json=chatBubbleId,proto3" json:"chat_bubble_id,omitempty"`            // 纯外观聊天气泡（0数值）
+	TeamId          int32                  `protobuf:"varint,24,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`                               // 2v2组队阵营（0=青龙队, 1=朱雀队, -1=非组队）
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -513,6 +535,13 @@ func (x *SeatInfo) GetChatBubbleId() string {
 		return x.ChatBubbleId
 	}
 	return ""
+}
+
+func (x *SeatInfo) GetTeamId() int32 {
+	if x != nil {
+		return x.TeamId
+	}
+	return 0
 }
 
 type EnterTableReq struct {
@@ -1644,6 +1673,8 @@ type TableSnapshotNotify struct {
 	TournamentTotalStages int32                  `protobuf:"varint,37,opt,name=tournament_total_stages,json=tournamentTotalStages,proto3" json:"tournament_total_stages,omitempty"` // 大奖赛/闯关赛总轮次（3轮晋级 / 5关闯关）
 	TournamentStageName   string                 `protobuf:"bytes,38,opt,name=tournament_stage_name,json=tournamentStageName,proto3" json:"tournament_stage_name,omitempty"`        // 轮次名（初赛/复赛/决赛/第N关）
 	TournamentStageMult   int32                  `protobuf:"varint,39,opt,name=tournament_stage_mult,json=tournamentStageMult,proto3" json:"tournament_stage_mult,omitempty"`       // 当前轮次底分与奖池翻倍倍率（1/2/4/8/16）
+	BottomBonusMult       int32                  `protobuf:"varint,40,opt,name=bottom_bonus_mult,json=bottomBonusMult,proto3" json:"bottom_bonus_mult,omitempty"`                   // 掀底牌翻倍倍率（1=无, 2=单王, 3=同花/顺子, 4=双王/豹子/同花顺）
+	BottomBonusLabel      string                 `protobuf:"bytes,41,opt,name=bottom_bonus_label,json=bottomBonusLabel,proto3" json:"bottom_bonus_label,omitempty"`                 // 掀底牌翻倍名称（如“同花顺底牌 ×4”）
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1951,6 +1982,20 @@ func (x *TableSnapshotNotify) GetTournamentStageMult() int32 {
 	return 0
 }
 
+func (x *TableSnapshotNotify) GetBottomBonusMult() int32 {
+	if x != nil {
+		return x.BottomBonusMult
+	}
+	return 0
+}
+
+func (x *TableSnapshotNotify) GetBottomBonusLabel() string {
+	if x != nil {
+		return x.BottomBonusLabel
+	}
+	return ""
+}
+
 type DealCardsNotify struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	TableId            uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
@@ -2084,6 +2129,8 @@ type BidNotify struct {
 	LetCards           int32                  `protobuf:"varint,13,opt,name=let_cards,json=letCards,proto3" json:"let_cards,omitempty"`
 	GrabCount          int32                  `protobuf:"varint,14,opt,name=grab_count,json=grabCount,proto3" json:"grab_count,omitempty"`
 	IsGrabAction       bool                   `protobuf:"varint,15,opt,name=is_grab_action,json=isGrabAction,proto3" json:"is_grab_action,omitempty"`
+	BottomBonusMult    int32                  `protobuf:"varint,16,opt,name=bottom_bonus_mult,json=bottomBonusMult,proto3" json:"bottom_bonus_mult,omitempty"`
+	BottomBonusLabel   string                 `protobuf:"bytes,17,opt,name=bottom_bonus_label,json=bottomBonusLabel,proto3" json:"bottom_bonus_label,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -2223,6 +2270,20 @@ func (x *BidNotify) GetIsGrabAction() bool {
 	return false
 }
 
+func (x *BidNotify) GetBottomBonusMult() int32 {
+	if x != nil {
+		return x.BottomBonusMult
+	}
+	return 0
+}
+
+func (x *BidNotify) GetBottomBonusLabel() string {
+	if x != nil {
+		return x.BottomBonusLabel
+	}
+	return ""
+}
+
 type DoubleNotify struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	TableId            uint64                 `protobuf:"varint,1,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"`
@@ -2336,6 +2397,7 @@ type PlayCardsNotify struct {
 	IsNewTrick         bool                   `protobuf:"varint,9,opt,name=is_new_trick,json=isNewTrick,proto3" json:"is_new_trick,omitempty"`
 	TurnDeadlineUnixMs int64                  `protobuf:"varint,10,opt,name=turn_deadline_unix_ms,json=turnDeadlineUnixMs,proto3" json:"turn_deadline_unix_ms,omitempty"`
 	PotBeans           int64                  `protobuf:"varint,11,opt,name=pot_beans,json=potBeans,proto3" json:"pot_beans,omitempty"`
+	IsJiefeng          bool                   `protobuf:"varint,12,opt,name=is_jiefeng,json=isJiefeng,proto3" json:"is_jiefeng,omitempty"` // 2v2队友接风成功，自由领出
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -2445,6 +2507,13 @@ func (x *PlayCardsNotify) GetPotBeans() int64 {
 		return x.PotBeans
 	}
 	return 0
+}
+
+func (x *PlayCardsNotify) GetIsJiefeng() bool {
+	if x != nil {
+		return x.IsJiefeng
+	}
+	return false
 }
 
 type SeatSettleResult struct {
@@ -2983,7 +3052,7 @@ var File_doudizhu_proto protoreflect.FileDescriptor
 
 const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
-	"\x0edoudizhu.proto\x12\bdoudizhu\"\x85\x06\n" +
+	"\x0edoudizhu.proto\x12\bdoudizhu\"\x9e\x06\n" +
 	"\bSeatInfo\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -3014,7 +3083,8 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\n" +
 	"win_streak\x18\x15 \x01(\x05R\twinStreak\x12&\n" +
 	"\x0favatar_frame_id\x18\x16 \x01(\tR\ravatarFrameId\x12$\n" +
-	"\x0echat_bubble_id\x18\x17 \x01(\tR\fchatBubbleId\"\x96\x02\n" +
+	"\x0echat_bubble_id\x18\x17 \x01(\tR\fchatBubbleId\x12\x17\n" +
+	"\ateam_id\x18\x18 \x01(\x05R\x06teamId\"\x96\x02\n" +
 	"\rEnterTableReq\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12\x1b\n" +
@@ -3101,7 +3171,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\rPlayCardsResp\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x17\n" +
 	"\aerr_msg\x18\x02 \x01(\tR\x06errMsg\x12/\n" +
-	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xeb\v\n" +
+	"\thand_type\x18\x03 \x01(\x0e2\x12.doudizhu.HandTypeR\bhandType\"\xc5\f\n" +
 	"\x13TableSnapshotNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1b\n" +
 	"\troom_code\x18\x02 \x01(\tR\broomCode\x12&\n" +
@@ -3146,7 +3216,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x10tournament_stage\x18$ \x01(\x05R\x0ftournamentStage\x126\n" +
 	"\x17tournament_total_stages\x18% \x01(\x05R\x15tournamentTotalStages\x122\n" +
 	"\x15tournament_stage_name\x18& \x01(\tR\x13tournamentStageName\x122\n" +
-	"\x15tournament_stage_mult\x18' \x01(\x05R\x13tournamentStageMult\"\xec\x02\n" +
+	"\x15tournament_stage_mult\x18' \x01(\x05R\x13tournamentStageMult\x12*\n" +
+	"\x11bottom_bonus_mult\x18( \x01(\x05R\x0fbottomBonusMult\x12,\n" +
+	"\x12bottom_bonus_label\x18) \x01(\tR\x10bottomBonusLabel\"\xec\x02\n" +
 	"\x0fDealCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x19\n" +
 	"\bround_no\x18\x02 \x01(\rR\aroundNo\x12\x17\n" +
@@ -3159,7 +3231,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x0ftian_laizi_rank\x18\b \x01(\x05R\rtianLaiziRank\x12*\n" +
 	"\x05phase\x18\t \x01(\x0e2\x14.doudizhu.TablePhaseR\x05phase\x12%\n" +
 	"\x0erequired_seats\x18\n" +
-	" \x01(\x05R\rrequiredSeats\"\x9e\x04\n" +
+	" \x01(\x05R\rrequiredSeats\"\xf8\x04\n" +
 	"\tBidNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1d\n" +
 	"\n" +
@@ -3181,7 +3253,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\tlet_cards\x18\r \x01(\x05R\bletCards\x12\x1d\n" +
 	"\n" +
 	"grab_count\x18\x0e \x01(\x05R\tgrabCount\x12$\n" +
-	"\x0eis_grab_action\x18\x0f \x01(\bR\fisGrabAction\"\xb8\x02\n" +
+	"\x0eis_grab_action\x18\x0f \x01(\bR\fisGrabAction\x12*\n" +
+	"\x11bottom_bonus_mult\x18\x10 \x01(\x05R\x0fbottomBonusMult\x12,\n" +
+	"\x12bottom_bonus_label\x18\x11 \x01(\tR\x10bottomBonusLabel\"\xb8\x02\n" +
 	"\fDoubleNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1d\n" +
 	"\n" +
@@ -3193,7 +3267,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\ball_done\x18\x05 \x01(\bR\aallDone\x12$\n" +
 	"\x0enext_turn_seat\x18\x06 \x01(\x05R\fnextTurnSeat\x12*\n" +
 	"\x05phase\x18\a \x01(\x0e2\x14.doudizhu.TablePhaseR\x05phase\x121\n" +
-	"\x15turn_deadline_unix_ms\x18\b \x01(\x03R\x12turnDeadlineUnixMs\"\x87\x03\n" +
+	"\x15turn_deadline_unix_ms\x18\b \x01(\x03R\x12turnDeadlineUnixMs\"\xa6\x03\n" +
 	"\x0fPlayCardsNotify\x12\x19\n" +
 	"\btable_id\x18\x01 \x01(\x04R\atableId\x12\x1d\n" +
 	"\n" +
@@ -3210,7 +3284,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"isNewTrick\x121\n" +
 	"\x15turn_deadline_unix_ms\x18\n" +
 	" \x01(\x03R\x12turnDeadlineUnixMs\x12\x1b\n" +
-	"\tpot_beans\x18\v \x01(\x03R\bpotBeans\"\xba\x03\n" +
+	"\tpot_beans\x18\v \x01(\x03R\bpotBeans\x12\x1d\n" +
+	"\n" +
+	"is_jiefeng\x18\f \x01(\bR\tisJiefeng\"\xba\x03\n" +
 	"\x10SeatSettleResult\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\x05R\tseatIndex\x12\x1b\n" +
@@ -3270,7 +3346,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x0eserver_unix_ms\x18\x02 \x01(\x03R\fserverUnixMs\";\n" +
 	"\vErrorNotify\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage*\x99\x02\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage*\xcc\x02\n" +
 	"\bRoomMode\x12\x15\n" +
 	"\x11ROOM_MODE_CLASSIC\x10\x00\x12\x14\n" +
 	"\x10ROOM_MODE_RANKED\x10\x01\x12\x14\n" +
@@ -3283,7 +3359,9 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\x14ROOM_MODE_TWO_PLAYER\x10\b\x12\x18\n" +
 	"\x14ROOM_MODE_SWAP_THREE\x10\t\x12\x18\n" +
 	"\x14ROOM_MODE_TOURNAMENT\x10\n" +
-	"*\x82\x01\n" +
+	"\x12\x16\n" +
+	"\x12ROOM_MODE_TEAM_2V2\x10\v\x12\x19\n" +
+	"\x15ROOM_MODE_FOUR_PLAYER\x10\f*\x82\x01\n" +
 	"\n" +
 	"TablePhase\x12\x11\n" +
 	"\rPHASE_WAITING\x10\x00\x12\x11\n" +
@@ -3295,7 +3373,7 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\fDoubleChoice\x12\x0f\n" +
 	"\vDOUBLE_NONE\x10\x00\x12\r\n" +
 	"\tDOUBLE_X2\x10\x01\x12\x13\n" +
-	"\x0fDOUBLE_SUPER_X4\x10\x02*\x80\x03\n" +
+	"\x0fDOUBLE_SUPER_X4\x10\x02*\xdc\x03\n" +
 	"\bHandType\x12\x10\n" +
 	"\fHAND_INVALID\x10\x00\x12\r\n" +
 	"\tHAND_PASS\x10\x01\x12\x0f\n" +
@@ -3315,7 +3393,12 @@ const file_doudizhu_proto_rawDesc = "" +
 	"\tHAND_BOMB\x10\x0e\x12\x0f\n" +
 	"\vHAND_ROCKET\x10\x0f\x12\x12\n" +
 	"\x0eHAND_SOFT_BOMB\x10\x10\x12\x18\n" +
-	"\x14HAND_PURE_LAIZI_BOMB\x10\x11B(Z\x15doudizhu_server/pb;pb\xaa\x02\x0eDoudizhu.Protob\x06proto3"
+	"\x14HAND_PURE_LAIZI_BOMB\x10\x11\x12\x0f\n" +
+	"\vHAND_BOMB_5\x10\x12\x12\x0f\n" +
+	"\vHAND_BOMB_6\x10\x13\x12\x0f\n" +
+	"\vHAND_BOMB_7\x10\x14\x12\x0f\n" +
+	"\vHAND_BOMB_8\x10\x15\x12\x16\n" +
+	"\x12HAND_HEAVEN_ROCKET\x10\x16B(Z\x15doudizhu_server/pb;pb\xaa\x02\x0eDoudizhu.Protob\x06proto3"
 
 var (
 	file_doudizhu_proto_rawDescOnce sync.Once

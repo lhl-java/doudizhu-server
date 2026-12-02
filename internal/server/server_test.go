@@ -723,7 +723,7 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 		return ws, &er
 	}
 
-	// 1. Verify /api/ddz/tiers lists all 9 tiers (Classic..SwapThree)
+	// 1. Verify /api/ddz/tiers lists all 11 tiers (Classic..FourPlayer)
 	tResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/tiers")
 	if err != nil {
 		t.Fatalf("tiers http: %v", err)
@@ -733,8 +733,8 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 	}
 	_ = json.NewDecoder(tResp.Body).Decode(&tiersOut)
 	_ = tResp.Body.Close()
-	if len(tiersOut.Tiers) != 9 {
-		t.Fatalf("expected 9 tiers, got %d", len(tiersOut.Tiers))
+	if len(tiersOut.Tiers) != 11 {
+		t.Fatalf("expected 11 tiers, got %d", len(tiersOut.Tiers))
 	}
 
 	// 2. Tier 6: TianDi Double Laizi (天地双癞子) — verify Tian-Laizi at deal, distinct Di-Laizi on landlord confirm, full auto round!
@@ -810,13 +810,17 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 	if b2.GetLandlordConfirmed() || b2.GetNextTurnSeat() != 0 {
 		t.Fatalf("expected Seat 2 pass -> return to original caller Seat 0, got %+v", &b2)
 	}
-	// Seat 0 re-grabs (score=1) -> confirmed Landlord=0, multiplier x4, grab_count=2!
+	// Seat 0 re-grabs (score=1) -> confirmed Landlord=0, multiplier x4 (* optional bottom bonus), grab_count=2!
 	_ = g0.Send(&pb.BidReq{Score: 1})
 	b3f := readUntil(t, g0, "doudizhu.BidNotify")
 	var b3 pb.BidNotify
 	_ = proto.Unmarshal(b3f.Payload, &b3)
-	if !b3.GetLandlordConfirmed() || b3.GetLandlordSeat() != 0 || b3.GetMultiplier() != 4 || b3.GetGrabCount() != 2 {
-		t.Fatalf("expected Seat 0 final re-grab confirmed (x4, grab=2), got %+v", &b3)
+	expGMult := int32(4)
+	if b3.GetBottomBonusMult() > 1 {
+		expGMult *= b3.GetBottomBonusMult()
+	}
+	if !b3.GetLandlordConfirmed() || b3.GetLandlordSeat() != 0 || b3.GetMultiplier() != expGMult || b3.GetGrabCount() != 2 {
+		t.Fatalf("expected Seat 0 final re-grab confirmed (mult=%d, grab=2), got %+v", expGMult, &b3)
 	}
 
 	// 4. Tier 8: Two-Player Blitz + Let-Cards (二人极速让牌) — 2 seats, 46-card deck (no 3s/4s), let_cards increments on grab!
@@ -849,8 +853,12 @@ func TestHuanleAllModesLaiziGrabTwoPlayerSwapAndTournament(t *testing.T) {
 	b2DoneF := readUntil(t, p2a, "doudizhu.BidNotify")
 	var b2Done pb.BidNotify
 	_ = proto.Unmarshal(b2DoneF.Payload, &b2Done)
-	if !b2Done.GetLandlordConfirmed() || b2Done.GetLandlordSeat() != 0 || b2Done.GetLetCards() != 2 || b2Done.GetMultiplier() != 4 {
-		t.Fatalf("expected 2P confirmed Seat 0 with let_cards=2 mult=4, got %+v", &b2Done)
+	exp2PMult := int32(4)
+	if b2Done.GetBottomBonusMult() > 1 {
+		exp2PMult *= b2Done.GetBottomBonusMult()
+	}
+	if !b2Done.GetLandlordConfirmed() || b2Done.GetLandlordSeat() != 0 || b2Done.GetLetCards() != 2 || b2Done.GetMultiplier() != exp2PMult {
+		t.Fatalf("expected 2P confirmed Seat 0 with let_cards=2 mult=%d, got %+v", exp2PMult, &b2Done)
 	}
 	// Trusteeship both seats to verify 2P round settles with 2 zero-sum seat results
 	_ = p2a.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
@@ -1200,5 +1208,185 @@ func TestFairMonetizationEndpointsAndMultiplayerRoomThemeSharing(t *testing.T) {
 			er2.GetSnapshot().GetSharedTableTheme(), er2.GetSnapshot().GetSharedThemeOwner())
 	}
 }
+
+// TestTeam2v2JiefengFourPlayerTwoDeckAndBottomBonus verifies Plan B Grand Slam end-to-end:
+// 1) Tier 10 (ROOM_MODE_TEAM_2V2): 4 seats (Team 0 = Seat 0+2 vs Team 1 = Seat 1+3), deals 14/14/13/13
+//    straight to PHASE_DOUBLING, automatic private partner open-hand vision (Seat 0 sees Seat 2's hand,
+//    NOT Seats 1 or 3), full round settles with 4 zero-sum results.
+// 2) Tier 11 (ROOM_MODE_FOUR_PLAYER): 4 seats, 108-card two-deck (25 cards each + 8 bottom cards),
+//    4-seat bidding gives Landlord 33 cards + evaluates 8-card bottom bonus, settles with 1v3 ±3x/∓1x zero-sum.
+// 3) Multi-mode Friend Room accepts "team_2v2" and "four_player".
+func TestTeam2v2JiefengFourPlayerTwoDeckAndBottomBonus(t *testing.T) {
+	bridge := platform.NewMemoryBridge(30000, "")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 10 * time.Millisecond,
+	}, bridge)
+	srv.Manager().SetDeterministicSeed(2026)
+	srv.Manager().SetTimingConfig(table.TimingConfig{
+		BidTimeout:       60 * time.Millisecond,
+		DoubleTimeout:    60 * time.Millisecond,
+		PlayTimeout:      60 * time.Millisecond,
+		TrusteeshipDelay: 8 * time.Millisecond,
+		BotThinkDelay:    8 * time.Millisecond,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	joinTierWS := func(pid uint64, tierID uint32, nick string) (*wsTestClient, *pb.EnterTableResp) {
+		body, _ := json.Marshal(map[string]any{"player_id": pid, "tier_id": tierID})
+		resp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/match/join", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("match join tier %d: %v", tierID, err)
+		}
+		var out struct {
+			Ok      bool   `json:"ok"`
+			TableID uint64 `json:"table_id"`
+			Ticket  string `json:"ticket"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		if !out.Ok || out.TableID == 0 {
+			t.Fatalf("match join tier %d failed: %+v", tierID, out)
+		}
+		ws := dialWS(t, srv.WSAddr())
+		if err := ws.Send(&pb.EnterTableReq{
+			TableId: out.TableID, PlayerId: pid, Nickname: nick, Ticket: out.Ticket,
+		}); err != nil {
+			t.Fatalf("enter tier %d: %v", tierID, err)
+		}
+		f := readUntil(t, ws, "doudizhu.EnterTableResp")
+		var er pb.EnterTableResp
+		_ = proto.Unmarshal(f.Payload, &er)
+		if !er.GetOk() {
+			t.Fatalf("enter tier %d rejected: %+v", tierID, &er)
+		}
+		return ws, &er
+	}
+
+	// 1. Tier 10: 2v2 Partnership (2v2 组队开黑)
+	ws2v2, er2v2 := joinTierWS(8001, 10, "青龙主将")
+	defer ws2v2.Close()
+	if er2v2.GetSnapshot().GetMode() != pb.RoomMode_ROOM_MODE_TEAM_2V2 || er2v2.GetSnapshot().GetRequiredSeats() != 4 {
+		t.Fatalf("expected ROOM_MODE_TEAM_2V2 with 4 seats, got mode=%v seats=%d",
+			er2v2.GetSnapshot().GetMode(), er2v2.GetSnapshot().GetRequiredSeats())
+	}
+	if err := ws2v2.Send(&pb.FillBotsReq{}); err != nil {
+		t.Fatalf("2v2 fill bots: %v", err)
+	}
+	d2v2f := readUntil(t, ws2v2, "doudizhu.DealCardsNotify")
+	var d2v2 pb.DealCardsNotify
+	_ = proto.Unmarshal(d2v2f.Payload, &d2v2)
+	if d2v2.GetPhase() != pb.TablePhase_PHASE_DOUBLING || d2v2.GetRequiredSeats() != 4 || len(d2v2.GetMyHand()) != 14 {
+		t.Fatalf("expected 2v2 deal straight to PHASE_DOUBLING with 14 cards for Seat 0, got phase=%v seats=%d hand=%d",
+			d2v2.GetPhase(), d2v2.GetRequiredSeats(), len(d2v2.GetMyHand()))
+	}
+	// Verify private partner open-hand vision snapshot pushed right at deal!
+	sn2v2f := readUntil(t, ws2v2, "doudizhu.TableSnapshotNotify")
+	var sn2v2 pb.TableSnapshotNotify
+	_ = proto.Unmarshal(sn2v2f.Payload, &sn2v2)
+	var sawMateCards bool
+	for _, s := range sn2v2.GetSeats() {
+		switch s.GetSeatIndex() {
+		case 0:
+			if s.GetTeamId() != 0 {
+				t.Fatalf("seat 0 must be team 0, got %d", s.GetTeamId())
+			}
+		case 2:
+			if s.GetTeamId() != 0 || len(s.GetOpenHandCards()) != 13 {
+				t.Fatalf("expected Seat 2 (teammate) team=0 with 13 visible partner cards, got team=%d open=%d",
+					s.GetTeamId(), len(s.GetOpenHandCards()))
+			}
+			sawMateCards = true
+		case 1, 3:
+			if s.GetTeamId() != 1 || len(s.GetOpenHandCards()) != 0 {
+				t.Fatalf("opponents (seat %d) must be team 1 with hidden hand, got team=%d open=%d",
+					s.GetSeatIndex(), s.GetTeamId(), len(s.GetOpenHandCards()))
+			}
+		}
+	}
+	if !sawMateCards {
+		t.Fatalf("missing teammate Seat 2 in 2v2 snapshot")
+	}
+	_ = ws2v2.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	settle2v2f := readUntil(t, ws2v2, "doudizhu.RoundSettleNotify")
+	var settle2v2 pb.RoundSettleNotify
+	_ = proto.Unmarshal(settle2v2f.Payload, &settle2v2)
+	if len(settle2v2.GetResults()) != 4 {
+		t.Fatalf("expected 4 results in 2v2 settle, got %d", len(settle2v2.GetResults()))
+	}
+	var sum2v2 int64
+	for _, r := range settle2v2.GetResults() {
+		sum2v2 += r.GetDeltaBeans()
+	}
+	if sum2v2 != 0 {
+		t.Fatalf("expected 2v2 base deltas zero-sum, got sum=%d (%+v)", sum2v2, settle2v2.GetResults())
+	}
+
+	// 2. Tier 11: Four-Player Two-Deck (四人两副牌 · 108张)
+	ws4p, er4p := joinTierWS(8101, 11, "八炸天师")
+	defer ws4p.Close()
+	if er4p.GetSnapshot().GetMode() != pb.RoomMode_ROOM_MODE_FOUR_PLAYER || er4p.GetSnapshot().GetRequiredSeats() != 4 {
+		t.Fatalf("expected ROOM_MODE_FOUR_PLAYER with 4 seats, got mode=%v seats=%d",
+			er4p.GetSnapshot().GetMode(), er4p.GetSnapshot().GetRequiredSeats())
+	}
+	if err := ws4p.Send(&pb.FillBotsReq{}); err != nil {
+		t.Fatalf("4p fill bots: %v", err)
+	}
+	d4pf := readUntil(t, ws4p, "doudizhu.DealCardsNotify")
+	var d4p pb.DealCardsNotify
+	_ = proto.Unmarshal(d4pf.Payload, &d4p)
+	if d4p.GetPhase() != pb.TablePhase_PHASE_BIDDING || len(d4p.GetMyHand()) != 25 {
+		t.Fatalf("expected 4P deal to PHASE_BIDDING with 25 cards, got phase=%v hand=%d",
+			d4p.GetPhase(), len(d4p.GetMyHand()))
+	}
+	// Bid 3 immediately -> Landlord Seat 0 receives 8 bottom cards (=33 total!) and evaluates bottom bonus!
+	if err := ws4p.Send(&pb.BidReq{Score: 3}); err != nil {
+		t.Fatalf("4p bid 3: %v", err)
+	}
+	b4pf := readUntil(t, ws4p, "doudizhu.BidNotify")
+	var b4p pb.BidNotify
+	_ = proto.Unmarshal(b4pf.Payload, &b4p)
+	if !b4p.GetLandlordConfirmed() || b4p.GetLandlordSeat() != 0 || len(b4p.GetBottomCards()) != 8 || b4p.GetBottomBonusMult() < 1 {
+		t.Fatalf("expected 4P confirmed Seat 0 with 8 bottom cards and bonus_mult>=1, got %+v", &b4p)
+	}
+	_ = ws4p.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	settle4pf := readUntil(t, ws4p, "doudizhu.RoundSettleNotify")
+	var settle4p pb.RoundSettleNotify
+	_ = proto.Unmarshal(settle4pf.Payload, &settle4p)
+	if len(settle4p.GetResults()) != 4 {
+		t.Fatalf("expected 4 results in 4P settle, got %d", len(settle4p.GetResults()))
+	}
+	var sum4p int64
+	for _, r := range settle4p.GetResults() {
+		sum4p += r.GetDeltaBeans()
+	}
+	if sum4p != 0 {
+		t.Fatalf("expected 4P 1v3 base deltas zero-sum, got sum=%d (%+v)", sum4p, settle4p.GetResults())
+	}
+
+	// 3. Multi-mode Friend Room supports both "team_2v2" and "four_player"
+	for _, modeStr := range []string{"team_2v2", "four_player"} {
+		fBody, _ := json.Marshal(map[string]any{"player_id": uint64(8201), "base_score": 200, "mode": modeStr})
+		fResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/friend/create", "application/json", bytes.NewReader(fBody))
+		if err != nil {
+			t.Fatalf("friend create %s: %v", modeStr, err)
+		}
+		var fOut struct {
+			Ok       bool   `json:"ok"`
+			RoomCode string `json:"room_code"`
+		}
+		_ = json.NewDecoder(fResp.Body).Decode(&fOut)
+		_ = fResp.Body.Close()
+		if !fOut.Ok || len(fOut.RoomCode) != 6 {
+			t.Fatalf("friend create %s failed: %+v", modeStr, fOut)
+		}
+	}
+}
+
 
 

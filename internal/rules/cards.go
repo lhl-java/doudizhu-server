@@ -11,29 +11,32 @@ import (
 )
 
 const (
-	SmallJoker uint32 = 52
-	BigJoker   uint32 = 53
-	DeckSize          = 54
+	SmallJoker  uint32 = 52
+	BigJoker    uint32 = 53
+	DeckSize           = 54
+	TwoDeckSize        = 108
 )
 
-// Rank returns the Doudizhu strength rank for a card ID (0..53):
+// Rank returns the Doudizhu strength rank for a card ID (0..53 single deck, 0..107 two decks):
 // 0=3, 1=4, ..., 10=K, 11=A, 12=2, 13=SmallJoker, 14=BigJoker.
 func Rank(card uint32) int {
-	if card == SmallJoker {
+	c := card % DeckSize
+	if c == SmallJoker {
 		return 13
 	}
-	if card == BigJoker {
+	if c == BigJoker {
 		return 14
 	}
-	return int(card / 4)
+	return int(c / 4)
 }
 
 // Suit returns 0=Spade, 1=Heart, 2=Club, 3=Diamond, or 4 for Jokers.
 func Suit(card uint32) int {
-	if card >= SmallJoker {
+	c := card % DeckSize
+	if c >= SmallJoker {
 		return 4
 	}
-	return int(card % 4)
+	return int(c % 4)
 }
 
 // Evaluation holds the canonical classification of a played card set.
@@ -138,7 +141,7 @@ func ContainsAll(hand, subset []uint32) bool {
 	}
 	seen := make(map[uint32]bool, len(subset))
 	for _, c := range subset {
-		if c >= DeckSize || seen[c] || !have[c] {
+		if c >= TwoDeckSize || seen[c] || !have[c] {
 			return false
 		}
 		seen[c] = true

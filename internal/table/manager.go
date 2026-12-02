@@ -59,6 +59,8 @@ func DefaultTiers() []TierConfig {
 		{TierID: 7, Name: "欢乐抢地主", BaseScore: 200, MinBeans: 1500, Mode: "grab_landlord"},
 		{TierID: 8, Name: "二人极速让牌", BaseScore: 300, MinBeans: 1500, Mode: "two_player"},
 		{TierID: 9, Name: "疯狂换三张", BaseScore: 400, MinBeans: 2000, Mode: "swap_three"},
+		{TierID: 10, Name: "2v2组队开黑", BaseScore: 300, MinBeans: 1500, Mode: "team_2v2"},
+		{TierID: 11, Name: "四人两副牌", BaseScore: 500, MinBeans: 3000, Mode: "four_player"},
 	}
 }
 
@@ -80,6 +82,10 @@ func ParseRoomMode(name string) pb.RoomMode {
 		return pb.RoomMode_ROOM_MODE_SWAP_THREE
 	case "tournament":
 		return pb.RoomMode_ROOM_MODE_TOURNAMENT
+	case "team_2v2":
+		return pb.RoomMode_ROOM_MODE_TEAM_2V2
+	case "four_player":
+		return pb.RoomMode_ROOM_MODE_FOUR_PLAYER
 	case "friend":
 		return pb.RoomMode_ROOM_MODE_FRIEND
 	default:
@@ -149,15 +155,17 @@ type Table struct {
 	LastPlayCards   []uint32
 	PlayedHistory   []uint32
 	ReplayActions   []store.ReplayAction
-	PassStreak      int
-	BottomCards     []uint32
-	BombCount       int32
-	RocketCount     int32
-	PotBeans        int64
-	TurnStartedAt   time.Time
-	TurnDeadlineMs  int64
-	DeckSeed        int64
-	Seats           [3]*Seat
+	PassStreak        int
+	BottomCards       []uint32
+	BottomBonusMult   int32
+	BottomBonusLabel  string
+	BombCount         int32
+	RocketCount       int32
+	PotBeans          int64
+	TurnStartedAt     time.Time
+	TurnDeadlineMs    int64
+	DeckSeed          int64
+	Seats             [4]*Seat
 	Spectators      map[ClientSink]uint64
 	timing          TimingConfig
 	bridge            platform.Bridge
@@ -657,6 +665,7 @@ func (m *Manager) FillBots(tbl *Table) error {
 		{"桃花道友", "taohua", "daotong_base"},
 		{"葫芦真人", "hulu", "daotong_base"},
 		{"青云小童", "daotong", "daotong_spring"},
+		{"玄玉仙师", "daotong", "daotong_moon"},
 	}
 
 	tbl.mu.Lock()
@@ -882,10 +891,51 @@ func (t *Table) HandleChat(playerID uint64, req *pb.ChatReq) error {
 }
 
 func (t *Table) seatCap() int32 {
-	if t.Mode == pb.RoomMode_ROOM_MODE_TWO_PLAYER {
+	switch t.Mode {
+	case pb.RoomMode_ROOM_MODE_TWO_PLAYER:
 		return 2
+	case pb.RoomMode_ROOM_MODE_TEAM_2V2, pb.RoomMode_ROOM_MODE_FOUR_PLAYER:
+		return 4
+	default:
+		return 3
 	}
-	return 3
+}
+
+func (t *Table) isTeam2v2() bool {
+	return t.Mode == pb.RoomMode_ROOM_MODE_TEAM_2V2
+}
+
+func (t *Table) isTwoDeck() bool {
+	return t.Mode == pb.RoomMode_ROOM_MODE_FOUR_PLAYER
+}
+
+func (t *Table) seatTeam(idx int32) int32 {
+	if !t.isTeam2v2() {
+		return -1
+	}
+	return idx % 2
+}
+
+func (t *Table) activeSeatsCountLocked() int {
+	capSeats := t.seatCap()
+	cnt := 0
+	for i := int32(0); i < capSeats; i++ {
+		if t.Seats[i] != nil && len(t.Seats[i].Hand) > 0 {
+			cnt++
+		}
+	}
+	return cnt
+}
+
+func (t *Table) nextActiveSeatLocked(from int32) int32 {
+	capSeats := t.seatCap()
+	for step := int32(1); step <= capSeats; step++ {
+		cand := (from + step) % capSeats
+		if t.Seats[cand] != nil && len(t.Seats[cand].Hand) > 0 {
+			return cand
+		}
+	}
+	return -1
 }
 
 func (t *Table) isGrabMode() bool {
@@ -1090,7 +1140,17 @@ func (t *Table) tick(ctx context.Context, now time.Time) {
 			if t.LastPlaySeat == -1 || t.LastPlaySeat == idx {
 				prev = rules.Evaluation{}
 			}
-			cards, pass := rules.FindAutoPlayWithLaizi(seat.Hand, prev, t.activeLaiziRanks())
+			var cards []uint32
+			var pass bool
+			if t.isTeam2v2() && t.LastPlaySeat >= 0 && t.LastPlaySeat != idx &&
+				(t.LastPlaySeat%2) == (idx%2) && t.Seats[t.LastPlaySeat] != nil && len(t.Seats[t.LastPlaySeat].Hand) == 0 {
+				// Smart 2v2 partner: never waste cards beating a finished teammate; pass to set up 接风!
+				pass = true
+			} else if t.isTwoDeck() {
+				cards, pass = rules.FindAutoPlayTwoDeck(seat.Hand, prev)
+			} else {
+				cards, pass = rules.FindAutoPlayWithLaizi(seat.Hand, prev, t.activeLaiziRanks())
+			}
 			_, _ = t.handlePlayLocked(ctx, idx, &pb.PlayCardsReq{Pass: pass, Cards: cards})
 		}
 	}
@@ -1221,10 +1281,10 @@ func (t *Table) handleBidLocked(idx int32, score int32) error {
 			t.HighestBid = score
 			t.HighestBidSeat = idx
 		}
-		if score == 3 || t.BidTurnsTaken >= 3 {
+		if score == 3 || t.BidTurnsTaken >= int(t.seatCap()) {
 			landlordConfirmed = true
 		} else {
-			t.CurrentTurnSeat = (t.CurrentTurnSeat + 1) % 3
+			t.CurrentTurnSeat = (t.CurrentTurnSeat + 1) % t.seatCap()
 		}
 	}
 
@@ -1240,6 +1300,17 @@ func (t *Table) handleBidLocked(idx int32, score int32) error {
 		if !t.isGrabMode() {
 			t.Multiplier *= t.HighestBid
 		}
+		// Bottom-card bonus ("掀底牌翻倍": Dual Jokers / Leopard / Straight Flush / Flush / Straight / Single Joker)!
+		bonusMult, bonusLabel := rules.EvaluateBottomBonus(t.BottomCards)
+		t.BottomBonusMult = bonusMult
+		t.BottomBonusLabel = bonusLabel
+		if bonusMult > 1 {
+			t.Multiplier *= bonusMult
+			if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
+				t.PotBeans += t.BaseScore * int64(bonusMult)
+			}
+		}
+
 		ll := t.Seats[t.LandlordSeat]
 		ll.Hand = append(ll.Hand, t.BottomCards...)
 		rules.SortCardsDesc(ll.Hand)
@@ -1281,6 +1352,8 @@ func (t *Table) handleBidLocked(idx int32, score int32) error {
 		LetCards:           t.LetCards,
 		GrabCount:          t.GrabCount,
 		IsGrabAction:       isGrabAction,
+		BottomBonusMult:    t.BottomBonusMult,
+		BottomBonusLabel:   t.BottomBonusLabel,
 	}
 	if landlordConfirmed {
 		notify.BottomCards = append([]uint32(nil), t.BottomCards...)
@@ -1331,7 +1404,11 @@ func (t *Table) handleDoubleLocked(idx int32, choice pb.DoubleChoice) error {
 	if allDone {
 		now := time.Now()
 		t.Phase = pb.TablePhase_PHASE_PLAYING
-		t.CurrentTurnSeat = t.LandlordSeat
+		if t.isTeam2v2() || t.LandlordSeat < 0 {
+			t.CurrentTurnSeat = t.FirstBidSeat
+		} else {
+			t.CurrentTurnSeat = t.LandlordSeat
+		}
 		t.LastPlaySeat = -1
 		t.LastPlayEval = rules.Evaluation{}
 		t.LastPlayCards = nil
@@ -1382,14 +1459,42 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 		t.ReplayActions = append(t.ReplayActions, store.ReplayAction{
 			SeatIndex: idx, Pass: true, HandType: pb.HandType_HAND_PASS.String(),
 		})
-		nextSeat := (idx + 1) % capSeats
 		isNewTrick := false
-		if t.PassStreak >= int(capSeats)-1 {
-			isNewTrick = true
-			t.PassStreak = 0
-			t.LastPlaySeat = -1
-			t.LastPlayEval = rules.Evaluation{}
-			t.LastPlayCards = nil
+		isJiefeng := false
+		var nextSeat int32
+		if t.isTeam2v2() {
+			activeCnt := t.activeSeatsCountLocked()
+			prevLast := t.LastPlaySeat
+			lastFinished := prevLast >= 0 && t.Seats[prevLast] != nil && len(t.Seats[prevLast].Hand) == 0
+			nextSeat = t.nextActiveSeatLocked(idx)
+			if lastFinished && t.PassStreak >= activeCnt {
+				// 2v2 队友接风 (Partner Wind Relay): nobody beat the finished player's final play!
+				isNewTrick = true
+				isJiefeng = true
+				t.PassStreak = 0
+				t.LastPlaySeat = -1
+				t.LastPlayEval = rules.Evaluation{}
+				t.LastPlayCards = nil
+				teammate := (prevLast + 2) % 4
+				if t.Seats[teammate] != nil && len(t.Seats[teammate].Hand) > 0 {
+					nextSeat = teammate
+				}
+			} else if !lastFinished && t.PassStreak >= activeCnt-1 {
+				isNewTrick = true
+				t.PassStreak = 0
+				t.LastPlaySeat = -1
+				t.LastPlayEval = rules.Evaluation{}
+				t.LastPlayCards = nil
+			}
+		} else {
+			nextSeat = (idx + 1) % capSeats
+			if t.PassStreak >= int(capSeats)-1 {
+				isNewTrick = true
+				t.PassStreak = 0
+				t.LastPlaySeat = -1
+				t.LastPlayEval = rules.Evaluation{}
+				t.LastPlayCards = nil
+			}
 		}
 		t.CurrentTurnSeat = nextSeat
 		t.TurnStartedAt = now
@@ -1405,6 +1510,7 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 			IsNewTrick:         isNewTrick,
 			TurnDeadlineUnixMs: t.TurnDeadlineMs,
 			PotBeans:           t.PotBeans,
+			IsJiefeng:          isJiefeng,
 		})
 		return &pb.PlayCardsResp{Ok: true, HandType: pb.HandType_HAND_PASS}, nil
 	}
@@ -1413,17 +1519,28 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 	if !rules.ContainsAll(seat.Hand, cards) {
 		return &pb.PlayCardsResp{Ok: false, ErrMsg: "cards not in hand"}, nil
 	}
-	laiziRanks := t.activeLaiziRanks()
 	prevEval := t.LastPlayEval
 	if isFreeLead {
 		prevEval = rules.Evaluation{}
 	}
-	eval := rules.ClassifyForBeatWithLaizi(cards, prevEval, laiziRanks)
-	if eval.Type == pb.HandType_HAND_INVALID {
-		if isFreeLead || rules.ClassifyWithLaizi(cards, laiziRanks).Type == pb.HandType_HAND_INVALID {
+	var eval rules.Evaluation
+	if t.isTwoDeck() {
+		eval = rules.ClassifyTwoDeck(cards)
+		if eval.Type == pb.HandType_HAND_INVALID {
 			return &pb.PlayCardsResp{Ok: false, ErrMsg: "invalid card combination"}, nil
 		}
-		return &pb.PlayCardsResp{Ok: false, ErrMsg: "played cards do not beat previous hand"}, nil
+		if !isFreeLead && !rules.CanBeatTwoDeck(prevEval, eval) {
+			return &pb.PlayCardsResp{Ok: false, ErrMsg: "played cards do not beat previous hand"}, nil
+		}
+	} else {
+		laiziRanks := t.activeLaiziRanks()
+		eval = rules.ClassifyForBeatWithLaizi(cards, prevEval, laiziRanks)
+		if eval.Type == pb.HandType_HAND_INVALID {
+			if isFreeLead || rules.ClassifyWithLaizi(cards, laiziRanks).Type == pb.HandType_HAND_INVALID {
+				return &pb.PlayCardsResp{Ok: false, ErrMsg: "invalid card combination"}, nil
+			}
+			return &pb.PlayCardsResp{Ok: false, ErrMsg: "played cards do not beat previous hand"}, nil
+		}
 	}
 
 	rules.SortCardsDesc(cards)
@@ -1441,14 +1558,21 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 	t.PassStreak = 0
 
 	switch eval.Type {
-	case pb.HandType_HAND_SOFT_BOMB, pb.HandType_HAND_BOMB:
+	case pb.HandType_HAND_SOFT_BOMB, pb.HandType_HAND_BOMB, pb.HandType_HAND_BOMB_5:
 		t.BombCount++
 		seat.BombsInRound++
 		t.Multiplier *= 2
 		if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
 			t.PotBeans += t.BaseScore * 2
 		}
-	case pb.HandType_HAND_PURE_LAIZI_BOMB:
+	case pb.HandType_HAND_BOMB_6:
+		t.BombCount++
+		seat.BombsInRound++
+		t.Multiplier *= 3
+		if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
+			t.PotBeans += t.BaseScore * 3
+		}
+	case pb.HandType_HAND_BOMB_7, pb.HandType_HAND_BOMB_8, pb.HandType_HAND_PURE_LAIZI_BOMB:
 		t.BombCount++
 		seat.BombsInRound++
 		t.Multiplier *= 4
@@ -1462,13 +1586,32 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 		if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
 			t.PotBeans += t.BaseScore * 4
 		}
+	case pb.HandType_HAND_HEAVEN_ROCKET:
+		t.RocketCount++
+		seat.BombsInRound++
+		t.Multiplier *= 4
+		if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
+			t.PotBeans += t.BaseScore * 8
+		}
 	}
 
-	roundEnded := len(seat.Hand) == 0 ||
-		(t.Mode == pb.RoomMode_ROOM_MODE_TWO_PLAYER && idx != t.LandlordSeat && len(seat.Hand) <= int(t.LetCards))
-	nextSeat := (idx + 1) % capSeats
-	if roundEnded {
-		nextSeat = -1
+	var roundEnded bool
+	var nextSeat int32
+	if t.isTeam2v2() {
+		mate := (idx + 2) % 4
+		roundEnded = len(seat.Hand) == 0 && t.Seats[mate] != nil && len(t.Seats[mate].Hand) == 0
+		if roundEnded {
+			nextSeat = -1
+		} else {
+			nextSeat = t.nextActiveSeatLocked(idx)
+		}
+	} else {
+		roundEnded = len(seat.Hand) == 0 ||
+			(t.Mode == pb.RoomMode_ROOM_MODE_TWO_PLAYER && idx != t.LandlordSeat && len(seat.Hand) <= int(t.LetCards))
+		nextSeat = (idx + 1) % capSeats
+		if roundEnded {
+			nextSeat = -1
+		}
 	}
 	t.CurrentTurnSeat = nextSeat
 	t.TurnStartedAt = now
@@ -1487,6 +1630,14 @@ func (t *Table) handlePlayLocked(ctx context.Context, idx int32, req *pb.PlayCar
 		TurnDeadlineUnixMs: t.TurnDeadlineMs,
 		PotBeans:           t.PotBeans,
 	})
+
+	if t.isTeam2v2() && !roundEnded {
+		// Keep teammate's visible partner-hand strip synced live!
+		mate := (idx + 2) % 4
+		if t.Seats[mate] != nil && t.Seats[mate].Sink != nil {
+			_ = t.Seats[mate].Sink.Send(t.buildSnapshotLocked(mate, false))
+		}
+	}
 
 	if roundEnded {
 		t.settleRoundLocked(ctx, idx)
@@ -1516,6 +1667,8 @@ func (t *Table) startRoundLocked() {
 	t.PlayedHistory = nil
 	t.ReplayActions = nil
 	t.PassStreak = 0
+	t.BottomBonusMult = 1
+	t.BottomBonusLabel = ""
 	t.BombCount = 0
 	t.RocketCount = 0
 	t.PotBeans = 0
@@ -1526,6 +1679,8 @@ func (t *Table) startRoundLocked() {
 		deck = rules.NewNoShuffleDeck(t.DeckSeed)
 	case pb.RoomMode_ROOM_MODE_TWO_PLAYER:
 		deck = rules.NewTwoPlayerDeck(t.DeckSeed)
+	case pb.RoomMode_ROOM_MODE_FOUR_PLAYER:
+		deck = rules.NewTwoDeckShuffled(t.DeckSeed)
 	default:
 		deck = rules.NewShuffledDeck(t.DeckSeed)
 	}
@@ -1548,31 +1703,80 @@ func (t *Table) startRoundLocked() {
 	if t.Mode == pb.RoomMode_ROOM_MODE_SWAP_THREE {
 		t.Phase = pb.TablePhase_PHASE_SWAP_THREE
 		t.CurrentTurnSeat = -1
+	} else if t.isTeam2v2() {
+		// 2v2 Partnership skips landlord bidding and goes straight into Doubling!
+		t.Phase = pb.TablePhase_PHASE_DOUBLING
+		t.CurrentTurnSeat = -1
+		t.TurnDeadlineMs = now.Add(t.timing.DoubleTimeout).UnixMilli()
 	} else {
 		t.Phase = pb.TablePhase_PHASE_BIDDING
 		t.CurrentTurnSeat = t.FirstBidSeat
 	}
 
-	for i := 0; i < int(capSeats); i++ {
-		hand := append([]uint32(nil), deck[i*17:(i+1)*17]...)
-		rules.SortCardsDesc(hand)
-		s := t.Seats[i]
-		s.Hand = hand
-		s.BidScore = -1
-		s.DoubleChoice = pb.DoubleChoice_DOUBLE_NONE
-		s.DoubleActed = false
-		s.OpenHand = false
-		s.LastActionCards = nil
-		s.LastActionPass = false
-		s.PlayCount = 0
-		s.BombsInRound = 0
-		s.SwapSubmitted = false
-		s.SwapCards = nil
-		s.Ready = false
+	if t.isTeam2v2() {
+		// 54 cards balanced 27 vs 27: Seat 0 (14) + Seat 2 (13) vs Seat 1 (14) + Seat 3 (13)
+		slices := [4][2]int{{0, 14}, {14, 28}, {28, 41}, {41, 54}}
+		for i := 0; i < 4; i++ {
+			hand := append([]uint32(nil), deck[slices[i][0]:slices[i][1]]...)
+			rules.SortCardsDesc(hand)
+			s := t.Seats[i]
+			s.Hand = hand
+			s.BidScore = -1
+			s.DoubleChoice = pb.DoubleChoice_DOUBLE_NONE
+			s.DoubleActed = false
+			s.OpenHand = false
+			s.LastActionCards = nil
+			s.LastActionPass = false
+			s.PlayCount = 0
+			s.BombsInRound = 0
+			s.SwapSubmitted = false
+			s.SwapCards = nil
+			s.Ready = false
+		}
+		t.BottomCards = nil
+	} else if t.isTwoDeck() {
+		// 4-player 108-card two-deck: 25 each (100) + 8 bottom cards
+		for i := 0; i < 4; i++ {
+			hand := append([]uint32(nil), deck[i*25:(i+1)*25]...)
+			rules.SortCardsDesc(hand)
+			s := t.Seats[i]
+			s.Hand = hand
+			s.BidScore = -1
+			s.DoubleChoice = pb.DoubleChoice_DOUBLE_NONE
+			s.DoubleActed = false
+			s.OpenHand = false
+			s.LastActionCards = nil
+			s.LastActionPass = false
+			s.PlayCount = 0
+			s.BombsInRound = 0
+			s.SwapSubmitted = false
+			s.SwapCards = nil
+			s.Ready = false
+		}
+		t.BottomCards = append([]uint32(nil), deck[100:108]...)
+		rules.SortCardsDesc(t.BottomCards)
+	} else {
+		for i := 0; i < int(capSeats); i++ {
+			hand := append([]uint32(nil), deck[i*17:(i+1)*17]...)
+			rules.SortCardsDesc(hand)
+			s := t.Seats[i]
+			s.Hand = hand
+			s.BidScore = -1
+			s.DoubleChoice = pb.DoubleChoice_DOUBLE_NONE
+			s.DoubleActed = false
+			s.OpenHand = false
+			s.LastActionCards = nil
+			s.LastActionPass = false
+			s.PlayCount = 0
+			s.BombsInRound = 0
+			s.SwapSubmitted = false
+			s.SwapCards = nil
+			s.Ready = false
+		}
+		bottomStart := int(capSeats) * 17
+		t.BottomCards = append([]uint32(nil), deck[bottomStart:bottomStart+3]...)
+		rules.SortCardsDesc(t.BottomCards)
 	}
-	bottomStart := int(capSeats) * 17
-	t.BottomCards = append([]uint32(nil), deck[bottomStart:bottomStart+3]...)
-	rules.SortCardsDesc(t.BottomCards)
 
 	for i := 0; i < int(capSeats); i++ {
 		s := t.Seats[i]
@@ -1591,8 +1795,13 @@ func (t *Table) startRoundLocked() {
 			})
 		}
 	}
-	for sp := range t.Spectators {
-		_ = sp.Send(t.buildSnapshotLocked(-1, true))
+	if t.isTeam2v2() {
+		// Push personalized snapshot immediately so teammates see each other's hand right at deal!
+		t.broadcastSnapshotsExceptLocked(-1)
+	} else {
+		for sp := range t.Spectators {
+			_ = sp.Send(t.buildSnapshotLocked(-1, true))
+		}
 	}
 }
 
@@ -1602,10 +1811,22 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 	capSeats := t.seatCap()
 
 	landlordWon := winnerSeat == t.LandlordSeat
+	winTeam := int32(-1)
+	if t.isTeam2v2() {
+		winTeam = winnerSeat % 2
+		landlordWon = winTeam == 0
+	}
 	spring := false
 	antiSpring := false
 	if t.Mode != pb.RoomMode_ROOM_MODE_PUZZLE {
-		if landlordWon {
+		if t.isTeam2v2() {
+			// 2v2 双游完胜: both teammates finished before EITHER opponent emptied their hand!
+			oppTeam := 1 - winTeam
+			oppA, oppB := t.Seats[oppTeam], t.Seats[oppTeam+2]
+			if oppA != nil && oppB != nil && len(oppA.Hand) > 0 && len(oppB.Hand) > 0 {
+				spring = true
+			}
+		} else if landlordWon {
 			spring = true
 			for i := int32(0); i < capSeats; i++ {
 				if i != t.LandlordSeat && t.Seats[i] != nil && t.Seats[i].PlayCount > 0 {
@@ -1639,13 +1860,26 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 		if s == nil {
 			continue
 		}
-		isLandlord := i == t.LandlordSeat
-		isWinner := (landlordWon && isLandlord) || (!landlordWon && !isLandlord)
+		isLandlord := !t.isTeam2v2() && i == t.LandlordSeat
+		var isWinner bool
+		if t.isTeam2v2() {
+			isWinner = (i % 2) == winTeam
+		} else {
+			isWinner = (landlordWon && isLandlord) || (!landlordWon && !isLandlord)
+		}
 		var delta int64
 		var potBonus int64
 		if t.Mode == pb.RoomMode_ROOM_MODE_PUZZLE {
 			if i == 0 && landlordWon {
 				delta = puzzleBonus
+			}
+		} else if t.isTeam2v2() {
+			// 2v2 zero-sum settlement: winning team +unitDelta each (+ half pot), losing team -unitDelta each
+			if isWinner {
+				delta = unitDelta
+				potBonus = t.PotBeans / 2
+			} else {
+				delta = -unitDelta
 			}
 		} else if capSeats == 2 {
 			// Two-player zero-sum settlement: winner takes unitDelta + potBeans
@@ -1654,6 +1888,23 @@ func (t *Table) settleRoundLocked(ctx context.Context, winnerSeat int32) {
 				potBonus = t.PotBeans
 			} else {
 				delta = -unitDelta
+			}
+		} else if capSeats == 4 {
+			// 4-player 1v3 zero-sum settlement: Landlord ±3*unitDelta, 3 Farmers ∓1*unitDelta
+			if isLandlord {
+				if landlordWon {
+					delta = unitDelta * 3
+					potBonus = t.PotBeans
+				} else {
+					delta = -unitDelta * 3
+				}
+			} else {
+				if landlordWon {
+					delta = -unitDelta
+				} else {
+					delta = unitDelta
+					potBonus = t.PotBeans / 3
+				}
 			}
 		} else if isLandlord {
 			if landlordWon {
@@ -1897,8 +2148,10 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 			WinStreak:       t.seatWinStreakLocked(s),
 			AvatarFrameId:   avatarFrame,
 			ChatBubbleId:    chatBubble,
+			TeamId:          t.seatTeam(i),
 		}
-		if s.OpenHand {
+		isTeammateVision := t.isTeam2v2() && !isSpectator && viewerSeat >= 0 && i != viewerSeat && (i%2) == (viewerSeat%2)
+		if s.OpenHand || isTeammateVision {
 			info.OpenHandCards = append([]uint32(nil), s.Hand...)
 		}
 		seats = append(seats, info)
@@ -1943,6 +2196,8 @@ func (t *Table) buildSnapshotLocked(viewerSeat int32, isSpectator bool) *pb.Tabl
 		TournamentTotalStages: t.TournamentTotalStages,
 		TournamentStageName:   t.TournamentStageName,
 		TournamentStageMult:   t.TournamentStageMult,
+		BottomBonusMult:       t.BottomBonusMult,
+		BottomBonusLabel:      t.BottomBonusLabel,
 		SharedTableTheme:      sharedTheme,
 		SharedThemeOwner:      sharedOwner,
 	}

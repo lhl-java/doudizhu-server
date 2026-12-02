@@ -22,6 +22,8 @@ enum RoomMode {
   ROOM_MODE_TWO_PLAYER = 8;
   ROOM_MODE_SWAP_THREE = 9;
   ROOM_MODE_TOURNAMENT = 10;
+  ROOM_MODE_TEAM_2V2 = 11;
+  ROOM_MODE_FOUR_PLAYER = 12;
 }
 
 enum TablePhase {
@@ -58,6 +60,11 @@ enum HandType {
   HAND_ROCKET = 15;
   HAND_SOFT_BOMB = 16;
   HAND_PURE_LAIZI_BOMB = 17;
+  HAND_BOMB_5 = 18;
+  HAND_BOMB_6 = 19;
+  HAND_BOMB_7 = 20;
+  HAND_BOMB_8 = 21;
+  HAND_HEAVEN_ROCKET = 22;
 }
 
 message SeatInfo {
@@ -84,6 +91,7 @@ message SeatInfo {
   int32 win_streak = 21;                // 当前连胜数
   string avatar_frame_id = 22;          // 纯外观头像框（0数值）
   string chat_bubble_id = 23;           // 纯外观聊天气泡（0数值）
+  int32 team_id = 24;                   // 2v2组队阵营（0=青龙队, 1=朱雀队, -1=非组队）
 }
 
 message EnterTableReq {
@@ -232,6 +240,8 @@ message TableSnapshotNotify {
   int32 tournament_total_stages = 37;   // 大奖赛/闯关赛总轮次（3轮晋级 / 5关闯关）
   string tournament_stage_name = 38;    // 轮次名（初赛/复赛/决赛/第N关）
   int32 tournament_stage_mult = 39;     // 当前轮次底分与奖池翻倍倍率（1/2/4/8/16）
+  int32 bottom_bonus_mult = 40;         // 掀底牌翻倍倍率（1=无, 2=单王, 3=同花/顺子, 4=双王/豹子/同花顺）
+  string bottom_bonus_label = 41;       // 掀底牌翻倍名称（如“同花顺底牌 ×4”）
 }
 
 message DealCardsNotify {
@@ -263,6 +273,8 @@ message BidNotify {
   int32 let_cards = 13;
   int32 grab_count = 14;
   bool is_grab_action = 15;
+  int32 bottom_bonus_mult = 16;
+  string bottom_bonus_label = 17;
 }
 
 message DoubleNotify {
@@ -288,6 +300,7 @@ message PlayCardsNotify {
   bool is_new_trick = 9;
   int64 turn_deadline_unix_ms = 10;
   int64 pot_beans = 11;
+  bool is_jiefeng = 12;                 // 2v2队友接风成功，自由领出
 }
 
 message SeatSettleResult {
