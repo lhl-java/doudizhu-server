@@ -89,7 +89,7 @@ func (s *Server) Start() error {
 	}
 
 	httpMux := http.NewServeMux()
-	httpMux.HandleFunc("/healthz", s.handleHealth)
+	httpMux.HandleFunc("/healthz", s.withCORS(s.handleHealth))
 	httpMux.HandleFunc("/api/ddz/tiers", s.withCORS(s.handleTiers))
 	httpMux.HandleFunc("/api/ddz/tables", s.withCORS(s.handleTables))
 	httpMux.HandleFunc("/api/ddz/profile", s.withCORS(s.handleProfile))
@@ -127,7 +127,7 @@ func (s *Server) Start() error {
 
 	wsMux := http.NewServeMux()
 	wsMux.HandleFunc("/ws", s.handleWebSocket)
-	wsMux.HandleFunc("/healthz", s.handleHealth)
+	wsMux.HandleFunc("/healthz", s.withCORS(s.handleHealth))
 	s.wsSrv = &http.Server{Handler: wsMux, ReadHeaderTimeout: 10 * time.Second}
 
 	s.wg.Add(4)

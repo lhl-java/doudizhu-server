@@ -121,11 +121,19 @@ func TestFairMonetizationEvergreenPassAdFreeAndNonPunishingSignIn(t *testing.T) 
 		t.Fatalf("permanent ad-free card must skip ad and grant +600 beans: bonus=%d skipped=%v err=%v", bonus, skipped, err)
 	}
 
-	// 4. Every catalog item enforces ZeroStatCosmetic == true
-	for _, it := range s.ListShop(2001) {
-		if !it.ZeroStatCosmetic {
-			t.Fatalf("Pay-to-Win violation: shop item %s has ZeroStatCosmetic=false", it.ItemID)
+	// 4. Every catalog item strictly enforces ZeroStatCosmetic == true AND CombatBonus == 0 (Zero Pay-to-Win!)
+	shopItems := s.ListShop(2001)
+	if err := ValidateFairCatalog(shopItems); err != nil {
+		t.Fatalf("fair catalog validation failed: %v", err)
+	}
+	for _, it := range shopItems {
+		if !it.ZeroStatCosmetic || it.CombatBonus != 0 {
+			t.Fatalf("Pay-to-Win violation: shop item %s has ZeroStatCosmetic=%v CombatBonus=%d", it.ItemID, it.ZeroStatCosmetic, it.CombatBonus)
 		}
+	}
+	// Verify validator rejects any hypothetical non-zero combat_bonus item
+	if err := ValidateFairCatalog([]ShopItem{{ItemID: "illegal_p2w", ZeroStatCosmetic: true, CombatBonus: 10}}); err == nil {
+		t.Fatal("ValidateFairCatalog must reject any item with CombatBonus != 0")
 	}
 
 	// 5. DLC unlock grants curated zero-stat Spring Festival cosmetic bundle including room-shared theme

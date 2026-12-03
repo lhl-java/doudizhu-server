@@ -48,6 +48,7 @@ type PlayerRecord struct {
 	MasterPoints          int               `json:"master_points"`
 	TournamentTitles      int               `json:"tournament_titles"`
 	ClaimedTaskDates      map[string]string `json:"claimed_task_dates,omitempty"`
+	ClaimedTaskIDs        []string          `json:"claimed_task_ids,omitempty"`
 	ClearedPuzzles        []string          `json:"cleared_puzzles,omitempty"`
 	DailyGamesDate        string            `json:"daily_games_date,omitempty"`
 	DailyGames            int               `json:"daily_games"`
@@ -100,8 +101,21 @@ type ShopItem struct {
 	PriceCents       int    `json:"price_cents"`
 	PlatformScope    string `json:"platform_scope"` // all / minigame_mobile / pc_console
 	ZeroStatCosmetic bool   `json:"zero_stat_cosmetic"`
+	CombatBonus      int    `json:"combat_bonus"` // Hard invariant: MUST ALWAYS be 0 (Zero Pay-to-Win!)
 	SharesInRoom     bool   `json:"shares_in_room"`
 	Owned            bool   `json:"owned"`
+}
+
+// ValidateFairCatalog enforces the zero Pay-to-Win redline across every catalog item:
+// ZeroStatCosmetic MUST be true and CombatBonus MUST be strictly 0.
+func ValidateFairCatalog(items []ShopItem) error {
+	for _, it := range items {
+		if !it.ZeroStatCosmetic || it.CombatBonus != 0 {
+			return fmt.Errorf("fair-monetization violation on item %q: zero_stat_cosmetic=%v combat_bonus=%d",
+				it.ItemID, it.ZeroStatCosmetic, it.CombatBonus)
+		}
+	}
+	return nil
 }
 
 type TaskItem struct {
@@ -234,6 +248,12 @@ func (s *Store) ensurePlayerLocked(playerID uint64, fallbackBeans int64) *Player
 	if p.ClaimedTaskDates == nil {
 		p.ClaimedTaskDates = make(map[string]string)
 	}
+	flatClaimed := make([]string, 0, len(p.ClaimedTaskDates))
+	for tid := range p.ClaimedTaskDates {
+		flatClaimed = append(flatClaimed, tid)
+	}
+	sort.Strings(flatClaimed)
+	p.ClaimedTaskIDs = flatClaimed
 	if len(p.OwnedCharacters) == 0 {
 		p.OwnedCharacters = []string{"daotong", "taohua", "hulu"}
 	}

@@ -1136,6 +1136,35 @@ func TestFairMonetizationEndpointsAndMultiplayerRoomThemeSharing(t *testing.T) {
 	}
 	defer srv.Close()
 
+	// 0. Verify WebGL/Mini-Game CORS OPTIONS preflight & flat-array combat_bonus == 0 HTTP contract
+	for _, path := range []string{"/healthz", "/api/ddz/shop", "/api/ddz/tiers"} {
+		optReq, _ := http.NewRequest(http.MethodOptions, "http://"+srv.HTTPAddr()+path, nil)
+		optResp, err := http.DefaultClient.Do(optReq)
+		if err != nil {
+			t.Fatalf("OPTIONS %s: %v", path, err)
+		}
+		_ = optResp.Body.Close()
+		if optResp.StatusCode != http.StatusNoContent || optResp.Header.Get("Access-Control-Allow-Origin") != "*" {
+			t.Fatalf("CORS preflight failed for %s: status=%d acao=%q", path, optResp.StatusCode, optResp.Header.Get("Access-Control-Allow-Origin"))
+		}
+	}
+	shopResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/shop?player_id=6001")
+	if err != nil {
+		t.Fatalf("shop http: %v", err)
+	}
+	var shopOut struct {
+		Ok    bool             `json:"ok"`
+		Items []store.ShopItem `json:"items"`
+	}
+	_ = json.NewDecoder(shopResp.Body).Decode(&shopOut)
+	_ = shopResp.Body.Close()
+	if !shopOut.Ok || len(shopOut.Items) == 0 {
+		t.Fatalf("expected non-empty flat items array from /api/ddz/shop, got %+v", shopOut)
+	}
+	if err := store.ValidateFairCatalog(shopOut.Items); err != nil {
+		t.Fatalf("HTTP /api/ddz/shop failed zero-P2W combat_bonus==0 invariant: %v", err)
+	}
+
 	// 1. Unlock Permanent Ad-Free Card & Spring Festival DLC via /api/ddz/monetization/unlock for player 6001
 	unlockReq := func(pid uint64, product, ch string) {
 		body, _ := json.Marshal(map[string]any{"player_id": pid, "product_id": product, "channel": ch, "receipt_token": "rcpt_test"})
