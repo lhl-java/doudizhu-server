@@ -33,12 +33,14 @@ enum TablePhase {
   PHASE_PLAYING = 3;
   PHASE_SETTLED = 4;
   PHASE_SWAP_THREE = 5;
+  PHASE_REDOUBLING = 6; // 农民加倍后，地主专属回敬反加倍阶段
 }
 
 enum DoubleChoice {
   DOUBLE_NONE = 0;
   DOUBLE_X2 = 1;
   DOUBLE_SUPER_X4 = 2;
+  DOUBLE_REDOUBLE_X2 = 3; // 地主回敬反加倍 ×2
 }
 
 enum HandType {
@@ -92,6 +94,8 @@ message SeatInfo {
   string avatar_frame_id = 22;          // 纯外观头像框（0数值）
   string chat_bubble_id = 23;           // 纯外观聊天气泡（0数值）
   int32 team_id = 24;                   // 2v2组队阵营（0=青龙队, 1=朱雀队, -1=非组队）
+  int32 open_hand_mult = 25;            // 明牌倍率档位（5=明牌开始, 3=叫地主抢攻, 2=常规明牌）
+  bool pre_open_hand = 26;              // 等待阶段预约“明牌开始 ×5”
 }
 
 message EnterTableReq {
@@ -131,6 +135,15 @@ message OpenHandNotify {
   repeated uint32 cards = 3;
   int32 multiplier = 4;
   int64 pot_beans = 5;
+  int32 open_hand_mult = 6;             // 5=明牌开始, 3=发牌/叫分明牌, 2=加倍/首手明牌
+}
+
+message UndoPuzzleMoveReq {}
+
+message UndoPuzzleMoveResp {
+  bool ok = 1;
+  string err_msg = 2;
+  int32 remaining_history = 3;
 }
 
 message ReadyReq {
@@ -154,6 +167,8 @@ message ChatReq {
   int32 preset_id = 1;
   string expression = 2;
   string text = 3;
+  int32 target_seat = 4;                // 互动表情目标座位（-1 表示全场）
+  string emote_id = 5;                  // 0数值牌桌互动表情：ingot / flower / gourd / thunder
 }
 
 message ChatNotify {
@@ -165,6 +180,8 @@ message ChatNotify {
   string expression = 6;
   string text = 7;
   int64 server_unix_ms = 8;
+  int32 target_seat = 9;
+  string emote_id = 10;
 }
 
 message BidReq {
@@ -242,6 +259,12 @@ message TableSnapshotNotify {
   int32 tournament_stage_mult = 39;     // 当前轮次底分与奖池翻倍倍率（1/2/4/8/16）
   int32 bottom_bonus_mult = 40;         // 掀底牌翻倍倍率（1=无, 2=单王, 3=同花/顺子, 4=双王/豹子/同花顺）
   string bottom_bonus_label = 41;       // 掀底牌翻倍名称（如“同花顺底牌 ×4”）
+  int32 max_multiplier = 42;            // 场次封顶倍数（防新人一把破产劝退，0=无封顶）
+  string jj_cup_id = 43;                // JJ打立出局赛 ID
+  string jj_cup_stage_label = 44;       // JJ赛阶段（如“打立出局第1轮” / “定局决赛(2/3)”）
+  int32 jj_cup_cut_line = 45;           // JJ打立出局当前淘汰分线
+  int32 jj_cup_score = 46;              // 当前玩家JJ赛实时积分
+  int32 puzzle_undo_count = 47;         // 残局可免费悔牌步数
 }
 
 message DealCardsNotify {
@@ -346,6 +369,19 @@ message RoundSettleNotify {
   int32 tournament_pending_master_pts = 24; // 当前累计赛事大师分
   int64 tournament_guaranteed_beans = 25;   // 下一轮若失利仍可带走的晋级保底豆
   int64 tournament_guaranteed_tickets = 26; // 下一轮若失利仍可带走的晋级保底奖券
+  int32 max_multiplier = 27;
+  bool multiplier_capped = 28;
+  string jj_cup_id = 29;
+  string jj_cup_stage_label = 30;
+  int32 jj_cup_score = 31;
+  int32 jj_cup_rank = 32;
+  bool jj_cup_alive = 33;
+  int32 jj_cup_cut_line = 34;
+  bool jj_cup_can_continue = 35;
+  bool jj_cup_finished = 36;
+  int64 jj_cup_reward_beans = 37;
+  int64 jj_cup_reward_tickets = 38;
+  int32 jj_cup_reward_master_pts = 39;
 }
 
 message PingReq {

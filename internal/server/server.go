@@ -111,6 +111,9 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/ddz/tournament/join", s.withCORS(s.handleTournamentJoin))
 	httpMux.HandleFunc("/api/ddz/tournament/advance", s.withCORS(s.handleTournamentAdvance))
 	httpMux.HandleFunc("/api/ddz/tournament/cashout", s.withCORS(s.handleTournamentCashout))
+	httpMux.HandleFunc("/api/ddz/jj-cup/state", s.withCORS(s.handleJJCupState))
+	httpMux.HandleFunc("/api/ddz/jj-cup/join", s.withCORS(s.handleJJCupJoin))
+	httpMux.HandleFunc("/api/ddz/jj-cup/next", s.withCORS(s.handleJJCupNext))
 	httpMux.HandleFunc("/api/ddz/replays", s.withCORS(s.handleReplays))
 	httpMux.HandleFunc("/api/ddz/spectate", s.withCORS(s.handleSpectate))
 	httpMux.HandleFunc("/api/ddz/match/join", s.withCORS(s.handleMatchJoin))
@@ -569,6 +572,81 @@ func (s *Server) handleTournamentCashout(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+func (s *Server) handleJJCupState(w http.ResponseWriter, r *http.Request) {
+	pid, _ := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"cups":       s.manager.ListJJCups(),
+		"champions":  s.manager.ListJJCupChampions(),
+		"active_run": s.manager.GetActiveJJCupRun(pid),
+		"tcp_addr":   tcpAddr,
+		"ws_url":     wsURL,
+	})
+}
+
+func (s *Server) handleJJCupJoin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		Nickname string `json:"nickname"`
+		CupID    string `json:"cup_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 || req.CupID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id or cup_id"})
+		return
+	}
+	tableID, ticket, def, run, err := s.manager.JoinJJCup(r.Context(), req.PlayerID, req.Nickname, req.CupID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"table_id": tableID,
+		"ticket":   ticket,
+		"cup_id":   def.ID,
+		"cup":      def,
+		"run":      run,
+		"tcp_addr": tcpAddr,
+		"ws_url":   wsURL,
+	})
+}
+
+func (s *Server) handleJJCupNext(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": "invalid player_id"})
+		return
+	}
+	tableID, ticket, def, run, err := s.manager.NextJJCupHand(req.PlayerID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "err": err.Error()})
+		return
+	}
+	tcpAddr, wsURL := s.endpoints()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"table_id": tableID,
+		"ticket":   ticket,
+		"cup_id":   def.ID,
+		"cup":      def,
+		"run":      run,
+		"tcp_addr": tcpAddr,
+		"ws_url":   wsURL,
+	})
+}
+
 func (s *Server) handleReplays(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "replays": s.manager.Store().ListReplays(limit)})
@@ -861,6 +939,17 @@ func (c *connSession) dispatch(ctx context.Context, frame codec.Frame) {
 		if err := c.tbl.HandleOpenHand(c.playerID); err != nil {
 			_ = c.sink.Send(&pb.ErrorNotify{Code: 400, Message: err.Error()})
 		}
+
+	case "doudizhu.UndoPuzzleMoveReq":
+		if c.tbl == nil || c.isSpectator {
+			return
+		}
+		resp, err := c.tbl.HandleUndoPuzzleMove(c.playerID)
+		if err != nil {
+			_ = c.sink.Send(&pb.ErrorNotify{Code: 500, Message: err.Error()})
+			return
+		}
+		_ = c.sink.Send(resp)
 
 	case "doudizhu.ReadyReq":
 		if c.tbl == nil || c.isSpectator {

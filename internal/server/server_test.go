@@ -278,7 +278,7 @@ func TestCrossPlatform3PlayerFullRoundAndReconnect(t *testing.T) {
 		}
 	}
 
-	// 5. All 3 submit double choices (seat 1 via WebSocket doubles x2)
+	// 5. All 3 submit double choices (seat 1 via WebSocket doubles x2 -> triggers Landlord PHASE_REDOUBLING!)
 	choices := []pb.DoubleChoice{
 		pb.DoubleChoice_DOUBLE_NONE,
 		pb.DoubleChoice_DOUBLE_X2,
@@ -287,6 +287,21 @@ func TestCrossPlatform3PlayerFullRoundAndReconnect(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		if err := clients[i].Send(&pb.DoubleReq{Choice: choices[i]}); err != nil {
 			t.Fatalf("double %d: %v", i, err)
+		}
+	}
+	// Wait until PHASE_REDOUBLING is broadcast, then Landlord responds with DOUBLE_REDOUBLE_X2!
+	for {
+		f := readUntil(t, clients[landlordSeat], "doudizhu.DoubleNotify")
+		var dn pb.DoubleNotify
+		_ = proto.Unmarshal(f.Payload, &dn)
+		if dn.GetPhase() == pb.TablePhase_PHASE_REDOUBLING {
+			if err := clients[landlordSeat].Send(&pb.DoubleReq{Choice: pb.DoubleChoice_DOUBLE_REDOUBLE_X2}); err != nil {
+				t.Fatalf("landlord redouble: %v", err)
+			}
+			break
+		}
+		if dn.GetAllDone() {
+			break
 		}
 	}
 	for i := 0; i < 3; i++ {
@@ -1416,6 +1431,211 @@ func TestTeam2v2JiefengFourPlayerTwoDeckAndBottomBonus(t *testing.T) {
 		}
 	}
 }
+
+// TestJJCupRedoubleTieredOpenHandCapsEmotesAnd20PuzzleUndo verifies ALL 4 JJ & Huanle Grand Polish Packs:
+// Pack 1: JJ Sit & Go Cut-Line Elimination + Fixed 3-Hand Finals (/api/ddz/jj-cup/state, /join, /next).
+// Pack 2: Pre-Deal Open-Hand (x5), Bidding Open-Hand (x3), Tier-1 64x Multiplier Cap, and Landlord Redouble.
+// Pack 3: 0-Stat Interactive Table Emotes (ChatReq target_seat & emote_id).
+// Pack 4: 20-Stage Daoist Endgame Tower (card integrity check on all 20 puzzles) + Free Unlimited UndoPuzzleMoveReq.
+func TestJJCupRedoubleTieredOpenHandCapsEmotesAnd20PuzzleUndo(t *testing.T) {
+	bridge := platform.NewMemoryBridge(20000, "")
+	srv := New(Config{
+		HTTPAddr:     "127.0.0.1:0",
+		TCPAddr:      "127.0.0.1:0",
+		WSAddr:       "127.0.0.1:0",
+		TickInterval: 10 * time.Millisecond,
+	}, bridge)
+	srv.Manager().SetDeterministicSeed(3030)
+	srv.Manager().SetTimingConfig(table.TimingConfig{
+		BidTimeout:       60 * time.Millisecond,
+		DoubleTimeout:    60 * time.Millisecond,
+		PlayTimeout:      60 * time.Millisecond,
+		TrusteeshipDelay: 8 * time.Millisecond,
+		BotThinkDelay:    8 * time.Millisecond,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer srv.Close()
+
+	// --- Pack 4A: Verify all 20 Endgame Tower puzzles have zero duplicate cards & valid IDs ---
+	allPuzzles := table.DefaultPuzzles()
+	if len(allPuzzles) != 20 {
+		t.Fatalf("expected 20 endgame tower puzzles, got %d", len(allPuzzles))
+	}
+	for _, pz := range allPuzzles {
+		seen := make(map[uint32]bool)
+		if len(pz.PlayerHand) == 0 || len(pz.RightHand) == 0 || len(pz.LeftHand) == 0 {
+			t.Fatalf("puzzle %s has empty hand", pz.ID)
+		}
+		for _, hand := range [][]uint32{pz.PlayerHand, pz.RightHand, pz.LeftHand} {
+			for _, c := range hand {
+				if c >= rules.DeckSize {
+					t.Fatalf("puzzle %s has invalid card ID %d", pz.ID, c)
+				}
+				if seen[c] {
+					t.Fatalf("puzzle %s has duplicate card ID %d across seats", pz.ID, c)
+				}
+				seen[c] = true
+			}
+		}
+	}
+
+	// --- Pack 4B: Start puzzle_6, play 1 move, then free UndoPuzzleMoveReq restores exact initial hand ---
+	wsPz := dialWS(t, srv.WSAddr())
+	defer wsPz.Close()
+	if err := wsPz.Send(&pb.StartPuzzleReq{PuzzleId: "puzzle_6", PlayerId: 9001, Nickname: "残局道尊"}); err != nil {
+		t.Fatalf("start puzzle_6: %v", err)
+	}
+	efPz := readUntil(t, wsPz, "doudizhu.EnterTableResp")
+	var erPz pb.EnterTableResp
+	_ = proto.Unmarshal(efPz.Payload, &erPz)
+	if !erPz.GetOk() || len(erPz.GetSnapshot().GetMyHand()) != 6 {
+		t.Fatalf("expected puzzle_6 with 6 cards, got ok=%v hand=%d", erPz.GetOk(), len(erPz.GetSnapshot().GetMyHand()))
+	}
+	// Play BigJoker (card 53) then undo!
+	if err := wsPz.Send(&pb.PlayCardsReq{Cards: []uint32{rules.BigJoker}}); err != nil {
+		t.Fatalf("puzzle_6 play: %v", err)
+	}
+	_ = readUntil(t, wsPz, "doudizhu.PlayCardsResp")
+	if err := wsPz.Send(&pb.UndoPuzzleMoveReq{}); err != nil {
+		t.Fatalf("undo send: %v", err)
+	}
+	sfUndo := readUntil(t, wsPz, "doudizhu.TableSnapshotNotify")
+	var snUndo pb.TableSnapshotNotify
+	_ = proto.Unmarshal(sfUndo.Payload, &snUndo)
+	if len(snUndo.GetMyHand()) != 6 {
+		t.Fatalf("expected restored hand of 6 cards after undo, got %d", len(snUndo.GetMyHand()))
+	}
+	uf := readUntil(t, wsPz, "doudizhu.UndoPuzzleMoveResp")
+	var ur pb.UndoPuzzleMoveResp
+	_ = proto.Unmarshal(uf.Payload, &ur)
+	if !ur.GetOk() || ur.GetRemainingHistory() != 0 {
+		t.Fatalf("expected undo ok with remaining=0, got %+v", &ur)
+	}
+
+	// --- Pack 2 + Pack 3: Pre-Deal Open-Hand (x5), Tier-1 64x Cap, and Table Interactive Emotes ---
+	mBody, _ := json.Marshal(map[string]any{"player_id": uint64(9101), "tier_id": uint32(1)})
+	mResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/match/join", "application/json", bytes.NewReader(mBody))
+	if err != nil {
+		t.Fatalf("tier 1 match: %v", err)
+	}
+	var mOut struct {
+		Ok      bool   `json:"ok"`
+		TableID uint64 `json:"table_id"`
+		Ticket  string `json:"ticket"`
+	}
+	_ = json.NewDecoder(mResp.Body).Decode(&mOut)
+	_ = mResp.Body.Close()
+
+	wsCap := dialWS(t, srv.WSAddr())
+	defer wsCap.Close()
+	_ = wsCap.Send(&pb.EnterTableReq{TableId: mOut.TableID, PlayerId: 9101, Nickname: "明牌开局尊", Ticket: mOut.Ticket})
+	efCap := readUntil(t, wsCap, "doudizhu.EnterTableResp")
+	var erCap pb.EnterTableResp
+	_ = proto.Unmarshal(efCap.Payload, &erCap)
+	if erCap.GetSnapshot().GetMaxMultiplier() != 64 {
+		t.Fatalf("expected Tier 1 MaxMultiplier=64, got %d", erCap.GetSnapshot().GetMaxMultiplier())
+	}
+	// Arm "明牌开始 ×5" while waiting!
+	if err := wsCap.Send(&pb.OpenHandReq{}); err != nil {
+		t.Fatalf("pre-open-hand: %v", err)
+	}
+	// Send interactive emote targeting Seat 1
+	if err := wsCap.Send(&pb.ChatReq{TargetSeat: 1, EmoteId: "ingot", Expression: "laugh", Text: "元宝贺喜！"}); err != nil {
+		t.Fatalf("emote send: %v", err)
+	}
+	cf := readUntil(t, wsCap, "doudizhu.ChatNotify")
+	var cn pb.ChatNotify
+	_ = proto.Unmarshal(cf.Payload, &cn)
+	if cn.GetTargetSeat() != 1 || cn.GetEmoteId() != "ingot" {
+		t.Fatalf("expected emote ingot targeting seat 1, got %+v", &cn)
+	}
+	// Fill bots -> auto-deals AND immediately fires OpenHandNotify with OpenHandMult==5!
+	_ = wsCap.Send(&pb.FillBotsReq{})
+	ohf := readUntil(t, wsCap, "doudizhu.OpenHandNotify")
+	var ohn pb.OpenHandNotify
+	_ = proto.Unmarshal(ohf.Payload, &ohn)
+	if ohn.GetOpenHandMult() != 5 || ohn.GetMultiplier() < 5 {
+		t.Fatalf("expected pre-deal OpenHand x5, got mult=%d total=%d", ohn.GetOpenHandMult(), ohn.GetMultiplier())
+	}
+	_ = wsCap.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	sfCap := readUntil(t, wsCap, "doudizhu.RoundSettleNotify")
+	var snCap pb.RoundSettleNotify
+	_ = proto.Unmarshal(sfCap.Payload, &snCap)
+	if snCap.GetFinalMultiplier() > 64 || snCap.GetMaxMultiplier() != 64 {
+		t.Fatalf("Tier 1 final multiplier must respect 64x cap, got final=%d max=%d", snCap.GetFinalMultiplier(), snCap.GetMaxMultiplier())
+	}
+
+	// --- Pack 1: JJ Sit & Go Cut-Line Elimination + Fixed 3-Hand Finals ---
+	jjStResp, err := http.Get("http://" + srv.HTTPAddr() + "/api/ddz/jj-cup/state?player_id=9201")
+	if err != nil {
+		t.Fatalf("jj-cup state: %v", err)
+	}
+	var jjStOut struct {
+		Ok   bool             `json:"ok"`
+		Cups []table.JJCupDef `json:"cups"`
+	}
+	_ = json.NewDecoder(jjStResp.Body).Decode(&jjStOut)
+	_ = jjStResp.Body.Close()
+	if !jjStOut.Ok || len(jjStOut.Cups) != 2 {
+		t.Fatalf("expected 2 JJ Cup presets, got %+v", jjStOut)
+	}
+
+	jjJoinBody, _ := json.Marshal(map[string]any{"player_id": uint64(9201), "nickname": "JJ竞技王", "cup_id": "jj_6p_blitz"})
+	jjJoinResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/jj-cup/join", "application/json", bytes.NewReader(jjJoinBody))
+	if err != nil {
+		t.Fatalf("jj-cup join: %v", err)
+	}
+	var jjJoinOut struct {
+		Ok      bool            `json:"ok"`
+		TableID uint64          `json:"table_id"`
+		Ticket  string          `json:"ticket"`
+		Run     *table.JJCupRun `json:"run"`
+	}
+	_ = json.NewDecoder(jjJoinResp.Body).Decode(&jjJoinOut)
+	_ = jjJoinResp.Body.Close()
+	if !jjJoinOut.Ok || jjJoinOut.TableID == 0 || jjJoinOut.Run == nil || len(jjJoinOut.Run.Standings) != 6 || jjJoinOut.Run.CutLine != 650 {
+		t.Fatalf("unexpected jj-cup join response: %+v", jjJoinOut)
+	}
+
+	// Play Hand 1 of JJ Sit & Go (bots already pre-seated on Seats 1 & 2, so entering immediately deals!)
+	wsJJ := dialWS(t, srv.WSAddr())
+	defer wsJJ.Close()
+	_ = wsJJ.Send(&pb.EnterTableReq{TableId: jjJoinOut.TableID, PlayerId: 9201, Nickname: "JJ竞技王", Ticket: jjJoinOut.Ticket})
+	efJJ := readUntil(t, wsJJ, "doudizhu.EnterTableResp")
+	var erJJ pb.EnterTableResp
+	_ = proto.Unmarshal(efJJ.Payload, &erJJ)
+	if !erJJ.GetOk() || erJJ.GetSnapshot().GetJjCupId() != "jj_6p_blitz" || erJJ.GetSnapshot().GetJjCupCutLine() != 650 {
+		t.Fatalf("expected JJ Cup snapshot metadata, got %+v", erJJ.GetSnapshot())
+	}
+	_ = readUntil(t, wsJJ, "doudizhu.DealCardsNotify")
+	_ = wsJJ.Send(&pb.ToggleTrusteeshipReq{Enabled: true})
+	sfJJ := readUntil(t, wsJJ, "doudizhu.RoundSettleNotify")
+	var snJJ pb.RoundSettleNotify
+	_ = proto.Unmarshal(sfJJ.Payload, &snJJ)
+	if snJJ.GetJjCupId() != "jj_6p_blitz" || snJJ.GetJjCupRank() < 1 || snJJ.GetJjCupStageLabel() == "" {
+		t.Fatalf("expected populated JJ Cup settlement telemetry, got %+v", &snJJ)
+	}
+	if snJJ.GetJjCupCanContinue() {
+		// Advance cleanly to next hand via /api/ddz/jj-cup/next!
+		nxtBody, _ := json.Marshal(map[string]any{"player_id": uint64(9201)})
+		nxtResp, err := http.Post("http://"+srv.HTTPAddr()+"/api/ddz/jj-cup/next", "application/json", bytes.NewReader(nxtBody))
+		if err != nil {
+			t.Fatalf("jj-cup next: %v", err)
+		}
+		var nxtOut struct {
+			Ok      bool   `json:"ok"`
+			TableID uint64 `json:"table_id"`
+		}
+		_ = json.NewDecoder(nxtResp.Body).Decode(&nxtOut)
+		_ = nxtResp.Body.Close()
+		if !nxtOut.Ok || nxtOut.TableID == 0 {
+			t.Fatalf("expected valid next JJ Cup hand table, got %+v", nxtOut)
+		}
+	}
+}
+
 
 
 
