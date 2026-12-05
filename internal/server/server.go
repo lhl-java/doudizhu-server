@@ -681,14 +681,25 @@ func (s *Server) handleSpectate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func normalizeAdvertiseAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" || host == "::" || host == "0.0.0.0" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
 func (s *Server) endpoints() (string, string) {
 	tcpHost := s.cfg.PublicTCPHost
 	if tcpHost == "" && s.tcpLn != nil {
-		tcpHost = s.tcpLn.Addr().String()
+		tcpHost = normalizeAdvertiseAddr(s.tcpLn.Addr().String())
 	}
 	wsURL := s.cfg.PublicWSURL
 	if wsURL == "" && s.wsLn != nil {
-		wsURL = "ws://" + s.wsLn.Addr().String() + "/ws"
+		wsURL = "ws://" + normalizeAdvertiseAddr(s.wsLn.Addr().String()) + "/ws"
 	}
 	return tcpHost, wsURL
 }

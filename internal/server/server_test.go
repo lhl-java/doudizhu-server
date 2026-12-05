@@ -1636,6 +1636,31 @@ func TestJJCupRedoubleTieredOpenHandCapsEmotesAnd20PuzzleUndo(t *testing.T) {
 	}
 }
 
+func TestWildcardEndpointsNormalizeToLoopback(t *testing.T) {
+	if got := normalizeAdvertiseAddr("[::]:19201"); got != "127.0.0.1:19201" {
+		t.Fatalf("expected [::]:19201 -> 127.0.0.1:19201, got %q", got)
+	}
+	if got := normalizeAdvertiseAddr("0.0.0.0:19200"); got != "127.0.0.1:19200" {
+		t.Fatalf("expected 0.0.0.0:19200 -> 127.0.0.1:19200, got %q", got)
+	}
+	if got := normalizeAdvertiseAddr("192.168.1.9:19201"); got != "192.168.1.9:19201" {
+		t.Fatalf("expected concrete IP preserved, got %q", got)
+	}
+	srv := New(Config{HTTPAddr: ":0", TCPAddr: ":0", WSAddr: ":0", TickInterval: 20 * time.Millisecond}, platform.NewMemoryBridge(10000, ""))
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start wildcard server: %v", err)
+	}
+	defer srv.Close()
+	tcpAddr, wsURL := srv.endpoints()
+	if strings.Contains(tcpAddr, "[::]") || strings.Contains(tcpAddr, "0.0.0.0") {
+		t.Fatalf("wildcard tcp_addr leaked: %q", tcpAddr)
+	}
+	if !strings.HasPrefix(wsURL, "ws://127.0.0.1:") || !strings.HasSuffix(wsURL, "/ws") {
+		t.Fatalf("expected loopback ws_url, got %q", wsURL)
+	}
+}
+
+
 
 
 
